@@ -1,0 +1,741 @@
+import { useState as S, useEffect as E, useMemo as M, useRef as R } from 'react'
+import { createRoot } from 'react-dom/client'
+import {
+  Boundary,
+  Workspace,
+  Dialog,
+  Btn,
+  Tag,
+  Link,
+  Heading,
+  Field,
+  Section,
+  Blank,
+  Switches,
+  SearchBox,
+  FileBtn,
+  Meter,
+  useKeys,
+  useApp,
+  form,
+  required,
+} from './ui'
+import {
+  uid,
+  localDay,
+  dateText,
+  daysLeft,
+  countdown,
+  clock,
+  safeURL,
+  download,
+  csv,
+  textOf,
+  replaceBy,
+  clamp,
+  repoLink,
+} from './data'
+import './app.css'
+
+import {
+  Rewind,
+  Library,
+  ChartNoAxesCombined,
+  Upload,
+  FileDown,
+  EyeOff,
+  Code2,
+  StepBack,
+  StepForward,
+  MessagesSquare,
+  Download,
+  ArrowRight,
+  Check,
+  Trash2,
+  BookOpen,
+  Tag as Label,
+  Clock3,
+  ChevronRight,
+} from 'lucide-react'
+import {
+  demo,
+  empty,
+  validate,
+  labels,
+  passed,
+  trend,
+  transitions,
+  compareLines,
+  template,
+  parseCases,
+} from './model'
+const nav = [
+  ['replay', 'リプレイ', Rewind],
+  ['cases', '事例一覧', Library],
+  ['report', '分析・出力', ChartNoAxesCombined],
+  ['import', '取り込み', Upload],
+]
+const guide = [
+  [
+    '事例を取り込む',
+    '「取り込み」のCSV見本を使い、匿名化済みの提出と、各提出の直前のコメントを対応付けます。',
+  ],
+  [
+    '修正をたどる',
+    '提出回または左右の矢印キーで切り替えます。「初回と比較」で最初からの差分も確認できます。',
+  ],
+  [
+    '動作を見比べる',
+    '同名・同じ期待値の記録済みテストを比較します。時計はデモ専用の表示で、提出コードを実行しません。',
+  ],
+  [
+    '変更を分類する',
+    '評価者ごとに変更を記録できます。指摘者を伏せて分類し、後から一致や相違を確認できます。',
+  ],
+]
+const privacy = '取り込んだコードは実行も送信もしません。承認された匿名データのみを扱ってください。'
+const tone = (t) =>
+  t === '改善' ? 'green' : t === '後退' ? 'red' : t === '改善と後退' ? 'amber' : 'gray'
+function Dial({ test: t }) {
+  const minute = Number(t.name.split(':')[1]) * 6
+  return (
+    <div className="fig">
+      <svg
+        className="dial"
+        viewBox="-75 -75 150 150"
+        role="img"
+        aria-label={t.name + ' 期待 ' + t.expected + '度、実測 ' + t.actual + '度'}
+      >
+        <circle r="73" fill="var(--paper)" stroke="var(--line)" strokeWidth="1.5" />
+        {Array.from({ length: 60 }, (_, i) => (
+          <path
+            key={i}
+            d={i % 5 ? 'M0 -69v2' : 'M0 -69v5'}
+            transform={'rotate(' + i * 6 + ')'}
+            stroke="var(--muted)"
+            opacity={i % 5 ? 0.35 : 1}
+          />
+        ))}
+        {[12, 3, 6, 9].map((n, i) => (
+          <text
+            key={n}
+            x={[0, 55, 0, -55][i]}
+            y={[-54, 0, 55, 0][i]}
+            textAnchor="middle"
+            dominantBaseline="central"
+            fill="var(--muted)"
+            fontSize="12"
+          >
+            {n}
+          </text>
+        ))}
+        <path
+          d="M0 5V-48"
+          transform={'rotate(' + minute + ')'}
+          stroke="var(--muted)"
+          strokeWidth="3"
+          strokeLinecap="round"
+        />
+        <path
+          d="M0 0V-37"
+          transform={'rotate(' + Number(t.actual) + ')'}
+          stroke="var(--accent)"
+          strokeWidth="6"
+          strokeLinecap="round"
+        />
+        <path
+          d="M0 -5V-46"
+          transform={'rotate(' + Number(t.expected) + ')'}
+          stroke="var(--amber)"
+          strokeDasharray="4 3"
+          strokeWidth="3"
+        />
+        <circle r="4" fill="var(--fg)" />
+      </svg>
+      <div className="row" style={{ justifyContent: 'center' }}>
+        <Tag>━ 提出 {t.actual}°</Tag>
+        <Tag tone="amber">┄ 期待 {t.expected}°</Tag>
+      </div>
+    </div>
+  )
+}
+function App() {
+  const { data: d, set, page, go, notify, fail } = useApp()
+  const [id, C] = S(''),
+    [idx, I] = S(1),
+    [test, T] = S(1),
+    [mode, V] = S('prev'),
+    [blind, B] = S(false),
+    [who, W] = S('評価者A'),
+    [file, F] = S(null),
+    [q, Q] = S(''),
+    [filter, H] = S('すべて'),
+    [label, L] = S(''),
+    [memo, N] = S(''),
+    [name, U] = S(false)
+  const c = d.cases.find((x) => x.id === id) || d.cases[0]
+  const i = c ? clamp(idx, 0, c.steps.length - 1) : 0
+  const s = c?.steps[i],
+    before = c?.steps[i - 1],
+    against = mode === 'first' ? c?.steps[0] : before,
+    view = s?.tests[test] || s?.tests[0]
+  const dif = M(() => (s ? compareLines(i ? against?.code : null, s.code) : []), [s, against, i])
+  const items = M(() => transitions(d.cases), [d.cases])
+  const mine = d.annotations.find((a) => a.step === s?.id && a.who === who)
+  const dirty = label !== (mine?.label || '') || memo !== (mine?.memo || '')
+  E(() => {
+    L(mine?.label || '')
+    N(mine?.memo || '')
+  }, [s?.id, mine, who])
+  E(() => {
+    if (page === 'replay')
+      document
+        .querySelector('.versions [aria-pressed=true]')
+        ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [s?.id, page])
+  const confirmChange = () => !dirty || confirm('未保存の分類を破棄して移動しますか？')
+  function pick(row, num = 1, override = false) {
+    if (override || confirmChange()) {
+      C(row.id)
+      I(clamp(num, 0, row.steps.length - 1))
+      if (page !== 'replay') go('replay')
+    }
+  }
+  useKeys((e) => {
+    if (page === 'replay' && c && ['ArrowRight', 'ArrowLeft'].includes(e.key)) {
+      e.preventDefault()
+      pick(c, i + (e.key === 'ArrowRight' ? 1 : -1))
+    }
+  })
+  const change = trend(before, s)
+  const annotated = new Set(d.annotations.filter((a) => a.who === who).map((a) => a.step))
+  const next = items.find((t) => t.s.id !== s?.id && !annotated.has(t.s.id))
+  function annotate(jump = false) {
+    if (!label || !i) return
+    const entry = {
+      who,
+      label,
+      memo: memo.trim(),
+      id: mine?.id || uid(),
+      step: s.id,
+      at: new Date().toISOString(),
+    }
+    set({ ...d, annotations: replaceBy(d.annotations, entry) })
+    notify('分類を記録しました')
+    if (jump && next) pick(next.c, next.i, true)
+  }
+  const importBtn = (
+    <Btn variant="primary" icon={Upload} onClick={() => go('import')}>
+      取り込み
+    </Btn>
+  )
+  const nothing = (
+    <Section>
+      <Blank
+        icon={Library}
+        title="提出履歴を取り込んでください"
+        note="CSV見本を使って、まず1課題から試せます。"
+      >
+        {importBtn}
+      </Blank>
+    </Section>
+  )
+  const exportCsv = () => {
+    const rows = [
+      [
+        '識別子',
+        '課題',
+        '直前の提出回',
+        '提出回',
+        '指摘者',
+        '共通テストの変化',
+        '通過数',
+        'テスト数',
+        '評価者',
+        '分類',
+        'メモ',
+      ],
+    ]
+    for (const { c, s, i, trend } of items) {
+      const notes = d.annotations.filter((n) => n.step === s.id)
+      for (const n of notes.length ? notes : [null])
+        rows.push([
+          c.learner,
+          c.task,
+          c.steps[i - 1].order ?? i,
+          s.order ?? i + 1,
+          blind ? '非表示' : s.source,
+          trend,
+          passed(s),
+          s.tests.length,
+          n?.who,
+          n?.label,
+          n?.memo,
+        ])
+    }
+    csv('replay-' + localDay() + '.csv', rows)
+  }
+  const filtered = d.cases.filter(
+    (c) =>
+      (c.learner + ' ' + c.task).toLowerCase().includes(q.toLowerCase()) &&
+      (filter === 'すべて' ||
+        c.steps.some(
+          (s, i) =>
+            i > 0 && (filter === '未分類' ? !annotated.has(s.id) : trend(c.steps[i - 1], s) === filter),
+        )),
+  )
+  const multi = items
+    .map((t) => ({ ...t, notes: d.annotations.filter((n) => n.step === t.s.id) }))
+    .filter((t) => t.notes.length > 1)
+  const agreed = multi.filter((t) => new Set(t.notes.map((n) => n.label)).size === 1)
+  return (
+    <>
+      {page === 'replay' && (
+        <>
+          <Heading
+            title="提出リプレイ"
+            note="コメントの前後で、コードとテスト結果に何が起きたかをたどります。"
+          >
+            <Btn icon={EyeOff} aria-pressed={blind} onClick={() => B(!blind)}>
+              {blind ? '指摘者を表示' : '指摘者を隠す'}
+            </Btn>
+            {importBtn}
+          </Heading>
+          {!s ? (
+            nothing
+          ) : (
+            <div className="stack compact">
+              <div className="between">
+                <select
+                  style={{ maxWidth: '100%' }}
+                  aria-label="事例を選択"
+                  value={c.id}
+                  onChange={(e) => pick(d.cases.find((x) => x.id === e.target.value))}
+                >
+                  {d.cases.map((x) => (
+                    <option key={x.id} value={x.id}>
+                      {x.learner}　{x.task}
+                    </option>
+                  ))}
+                </select>
+                <div className="row tight">
+                  <Btn icon={StepBack} variant="small" disabled={!i} onClick={() => pick(c, i - 1)}>
+                    前へ
+                  </Btn>
+                  <small>
+                    {i + 1} / {c.steps.length}
+                  </small>
+                  <Btn variant="small" disabled={i + 1 >= c.steps.length} onClick={() => pick(c, i + 1)}>
+                    次へ
+                    <StepForward size={15} />
+                  </Btn>
+                </div>
+              </div>
+              <div className="versions" role="group" aria-label="提出履歴">
+                {c.steps.map((v, j) => (
+                  <button key={v.id} aria-pressed={j === i} onClick={() => pick(c, j)}>
+                    <div className="between">
+                      <b>
+                        {j === 0
+                          ? '初回'
+                          : j === c.steps.length - 1
+                            ? '最終'
+                            : (v.order || j + 1) + '回目'}
+                      </b>
+                      {annotated.has(v.id) && <Check size={14} className="green" />}
+                    </div>
+                    <div className="between">
+                      <Tag
+                        tone={
+                          !v.tests.length ? 'gray' : passed(v) === v.tests.length ? 'green' : 'amber'
+                        }
+                      >
+                        {v.tests.length ? passed(v) + ' / ' + v.tests.length + ' 通過' : '記録なし'}
+                      </Tag>
+                      <small>{v.at}</small>
+                    </div>
+                  </button>
+                ))}
+              </div>
+              <div className="rep-grid">
+                <div className="stack">
+                  <Section
+                    title={i ? '直前のフィードバック' : '初回の課題・補足'}
+                    actions={!blind && s.source && <Tag>{s.source}</Tag>}
+                  >
+                    <p className="axis pre">{s.feedback || '記録なし'}</p>
+                  </Section>
+                  <Section
+                    title={i ? 'コードの変更' : '初回のコード'}
+                    actions={
+                      i > 0 ? (
+                        <Switches
+                          value={mode}
+                          set={V}
+                          items={[
+                            ['prev', '前回と比較'],
+                            ['first', '初回と比較'],
+                            ['plain', '全コード'],
+                          ]}
+                        />
+                      ) : null
+                    }
+                  >
+                    {i && mode !== 'plain' ? (
+                      <div className="stack compact">
+                        <div className="row">
+                          <Tag tone="green">追加 {dif.filter((x) => x.type === 'add').length}</Tag>
+                          <Tag tone="red">削除 {dif.filter((x) => x.type === 'del').length}</Tag>
+                          <small>左が変更前、右が変更後の行番号</small>
+                        </div>
+                        <div className="diff">
+                          {dif.map((l, j) => (
+                            <div key={j} className={l.type}>
+                              <span className="ln">{l.left}</span>
+                              <span className="ln">{l.right}</span>
+                              <span>{l.type === 'add' ? '+' : l.type === 'del' ? '−' : ''}</span>
+                              <code className="pre">{l.text}</code>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ) : (
+                      <pre className="fig">{s.code || '（空のコード）'}</pre>
+                    )}
+                  </Section>
+                  <Section
+                    title="変更の分類"
+                    actions={
+                      <Btn variant="small" onClick={() => U(true)}>
+                        {who} を変更
+                      </Btn>
+                    }
+                  >
+                    {i ? (
+                      <div className="stack compact">
+                        <div className="row tight">
+                          {labels.map((l) => (
+                            <Btn key={l} variant="small" aria-pressed={l === label} onClick={() => L(l)}>
+                              {l}
+                            </Btn>
+                          ))}
+                        </div>
+                        <textarea
+                          aria-label="判断の根拠"
+                          placeholder="分類の根拠、要件や確認したテストなど"
+                          value={memo}
+                          onChange={(e) => N(e.target.value)}
+                        />
+                        <div className="between">
+                          <small>
+                            {dirty ? '未保存' : mine ? '記録済み' : '直前の提出と比較'} ・{' '}
+                            {annotated.size}/{items.length}件
+                          </small>
+                          <div className="row tight">
+                            <Btn disabled={!label || !dirty} onClick={() => annotate()}>
+                              保存
+                            </Btn>
+                            {next ? (
+                              <Btn variant="primary" disabled={!label} onClick={() => annotate(true)}>
+                                保存して次へ
+                                <ArrowRight size={15} />
+                              </Btn>
+                            ) : null}
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="muted">
+                        初回の提出は比較の基準です。2回目以降を選ぶと分類できます。
+                      </p>
+                    )}
+                  </Section>
+                </div>
+                <Section title="テスト結果" actions={i ? <Tag tone={tone(change)}>{change}</Tag> : null}>
+                  <div className="stack compact">
+                    {c.id === 'clock' && view && <Dial test={view} />}
+                    {s.output && <pre className="fig">{s.output}</pre>}
+                    {s.tests.map((t, k) => (
+                      <button
+                        className="run-test"
+                        key={k}
+                        aria-pressed={view === t}
+                        onClick={() => T(k)}
+                      >
+                        <div className="grow">
+                          <b>{t.name}</b>
+                          <div className="mono">
+                            期待 {t.expected} ・ 提出 {t.actual}
+                          </div>
+                        </div>
+                        <Tag tone={t.actual === t.expected ? 'green' : 'red'}>
+                          {t.actual === t.expected ? '一致' : '不一致'}
+                        </Tag>
+                      </button>
+                    ))}
+                    {!s.tests.length && <p className="muted">記録されたテストはありません。</p>}
+                    <small>
+                      提出時点の記録です。前回と同じ名前・期待値のテストだけで変化を判定します。コメントとの因果関係は判断しません。
+                    </small>
+                  </div>
+                </Section>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+      {page === 'cases' && (
+        <>
+          <Heading title="事例一覧" note={d.cases.length + ' 事例　・　' + items.length + ' 回の修正'}>
+            {importBtn}
+          </Heading>
+          <Section className="stack">
+            <div className="row">
+              <SearchBox value={q} set={Q} placeholder="識別子・課題名で検索" />
+              <select aria-label="変化で絞り込み" value={filter} onChange={(e) => H(e.target.value)}>
+                {['すべて', '未分類', '後退', '改善', '改善と後退', '通過状況は同じ', '比較不可'].map(
+                  (t) => (
+                    <option key={t}>{t}</option>
+                  ),
+                )}
+              </select>
+            </div>
+            {filtered.length ? (
+              <div className="list">
+                {filtered.map((x) => (
+                  <div className="row nowrap" key={x.id}>
+                    <button
+                      className="grow stack compact"
+                      style={{ textAlign: 'left' }}
+                      onClick={() =>
+                        pick(
+                          x,
+                          Math.max(
+                            1,
+                            x.steps.findIndex(
+                              (s, i) =>
+                                i > 0 &&
+                                (filter === '未分類'
+                                  ? !annotated.has(s.id)
+                                  : trend(x.steps[i - 1], s) === filter),
+                            ),
+                          ),
+                        )
+                      }
+                    >
+                      <small>
+                        {x.learner} ・ {x.steps.length}回提出
+                      </small>
+                      <h3>{x.task}</h3>
+                      <span className="row tight">
+                        {x.steps.slice(1, 10).map((v, i) => (
+                          <Tag key={v.id} tone={tone(trend(x.steps[i], v))}>
+                            {trend(x.steps[i], v)}
+                          </Tag>
+                        ))}
+                      </span>
+                    </button>
+                    <Btn aria-label="事例を開く" icon={ChevronRight} onClick={() => pick(x)} />
+                    <Btn
+                      variant="icon ghost"
+                      aria-label="事例を削除"
+                      icon={Trash2}
+                      onClick={() => {
+                        if (confirm('この事例の提出と分類を削除しますか？')) {
+                          set({
+                            cases: d.cases.filter((r) => r.id !== x.id),
+                            annotations: d.annotations.filter(
+                              (a) => !x.steps.some((t) => t.id === a.step),
+                            ),
+                          })
+                          C('')
+                          I(1)
+                        }
+                      }}
+                    />
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <Blank title="該当する事例がありません" />
+            )}
+          </Section>
+        </>
+      )}
+      {page === 'report' && (
+        <>
+          <Heading title="修正の分析" note="隣り合う提出の組を1件として集計します。">
+            <Btn icon={Download} variant="primary" disabled={!items.length} onClick={exportCsv}>
+              分類結果をCSV
+            </Btn>
+          </Heading>
+          <div className="stack">
+            <div className="grid3">
+              {[
+                ['比較対象', items.length + '件'],
+                ['分類済み（' + who + '）', annotated.size + '件'],
+                [
+                  '全評価者が一致',
+                  multi.length ? agreed.length + ' / ' + multi.length + '件' : '複数評価なし',
+                ],
+              ].map(([title, value]) => (
+                <Section key={title}>
+                  <small>{title}</small>
+                  <div className="rep-metric">{value}</div>
+                </Section>
+              ))}
+            </div>
+            <div className="grid2">
+              <Section title="共通テストの変化">
+                <div className="stack">
+                  {['改善', '後退', '改善と後退', '通過状況は同じ', '比較不可'].map((l) => {
+                    const n = items.filter((t) => t.trend === l).length
+                    return (
+                      <div key={l}>
+                        <div className="between">
+                          <Tag tone={tone(l)}>{l}</Tag>
+                          <b>{n}件</b>
+                        </div>
+                        <Meter value={n} max={items.length} label={l} />
+                      </div>
+                    )
+                  })}
+                </div>
+              </Section>
+              <Section title={'分類内訳 ・ ' + who}>
+                <div className="list">
+                  {labels.map((l) => (
+                    <div className="between" key={l}>
+                      {l}
+                      <b>{d.annotations.filter((a) => a.who === who && a.label === l).length}件</b>
+                    </div>
+                  ))}
+                </div>
+              </Section>
+            </div>
+            <Section title="複数人で評価した変更">
+              <div className="list">
+                {multi.map((t) => (
+                  <div className="between" key={t.s.id}>
+                    <span>
+                      {t.c.learner} ・ {t.c.task} （{t.i + 1}回目）
+                    </span>
+                    <div className="row">
+                      {t.notes.map((n) => (
+                        <Tag key={n.id}>
+                          {n.who} ・ {n.label}
+                        </Tag>
+                      ))}
+                      <Btn onClick={() => pick(t.c, t.i)}>確認</Btn>
+                    </div>
+                  </div>
+                ))}
+                {!multi.length && (
+                  <p className="muted">
+                    リプレイの「評価者を変更」から別の名前で同じ修正を分類すると、ここに並びます。
+                  </p>
+                )}
+              </div>
+            </Section>
+          </div>
+        </>
+      )}
+      {page === 'import' && (
+        <>
+          <Heading title="提出履歴の取り込み" note="匿名化した1提出1行の記録を端末内で読み込みます。" />
+          <div className="grid2">
+            <Section className="stack" title="CSV / JSON">
+              <p>同じ識別子・課題の提出を順番に並べます。既存の事例は残ります。</p>
+              <Btn
+                icon={Download}
+                onClick={() => download('replay-example.csv', '\uFEFF' + template, 'text/csv')}
+              >
+                CSV見本をダウンロード
+              </Btn>
+              <FileBtn
+                variant="primary"
+                accept=".csv,.json,.tsv"
+                onFile={async (f) => F(parseCases(await textOf(f, 16)))}
+              >
+                ファイルを選ぶ
+              </FileBtn>
+              {file && (
+                <div className="notice stack compact">
+                  <strong>
+                    {file.length}事例 ・ {file.reduce((n, c) => n + c.steps.length, 0)}提出
+                  </strong>
+                  {file.slice(0, 5).map((r) => (
+                    <p key={r.id}>
+                      {r.learner} ／ {r.task}（{r.steps.length}件）
+                    </p>
+                  ))}
+                  <Btn
+                    variant="primary"
+                    onClick={() => {
+                      set({ ...d, cases: [...file, ...d.cases] })
+                      C(file[0].id)
+                      I(1)
+                      F(null)
+                      go('replay')
+                      notify('取り込みました')
+                    }}
+                  >
+                    内容を確認して追加
+                  </Btn>
+                </div>
+              )}
+              <small>UTF-8、最大16 MB、12,000行。許可を得た匿名の記録だけを選択してください。</small>
+            </Section>
+            <Section title="列の意味">
+              <div className="list">
+                {[
+                  ['learner', '匿名の学習者ID'],
+                  ['task', '課題名'],
+                  ['order', '1以上の提出順（整数）'],
+                  ['code', '提出したコード本文'],
+                  ['case_id / timestamp', '任意。事例ID・時刻'],
+                  ['source / feedback', '任意。直前の指摘者・コメント'],
+                  ['output', '任意。実行結果のテキスト'],
+                  ['tests', '任意。name, expected, actual を持つJSON配列'],
+                ].map(([k, v]) => (
+                  <div key={k}>
+                    <code>{k}</code>
+                    <p className="muted">{v}</p>
+                  </div>
+                ))}
+              </div>
+            </Section>
+          </div>
+        </>
+      )}
+      {name && (
+        <Dialog
+          title="評価者を変更"
+          close={() => U(false)}
+          submit={(fd) => {
+            if (confirmChange()) {
+              W(required(fd.get('who')))
+              U(false)
+            }
+          }}
+        >
+          <Field label="評価者の仮名">
+            <input list="reviewers" defaultValue={who} name="who" maxLength={48} required />
+          </Field>
+          <datalist id="reviewers">
+            {[...new Set(['評価者A', '評価者B', ...d.annotations.map((a) => a.who)])].map((x) => (
+              <option key={x}>{x}</option>
+            ))}
+          </datalist>
+          <small>同じブラウザで別々に記録します。アカウント認証やアクセス制限はありません。</small>
+        </Dialog>
+      )}
+    </>
+  )
+}
+
+createRoot(document.getElementById('root')).render(
+  <Boundary>
+    <Workspace {...{ App, demo, empty, validate, nav, guide, privacy }} />
+  </Boundary>,
+)

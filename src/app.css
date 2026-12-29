@@ -1,0 +1,132 @@
+.versions {
+  display: flex;
+  gap: 10px;
+  padding: 3px 2px 9px;
+  overflow: auto;
+  scroll-snap-type: x proximity;
+}
+.versions button {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  text-align: left;
+  flex: 1 0 143px;
+  scroll-snap-align: center;
+  padding: 14px;
+  display: grid;
+  gap: 8px;
+}
+.versions button[aria-pressed='true'] {
+  background: var(--tint);
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.versions .between {
+  gap: 6px;
+}
+.diff {
+  background: var(--bg);
+  border-radius: 11px;
+  max-height: 440px;
+  overflow: auto;
+  padding: 10px 0;
+}
+.diff > div {
+  display: grid;
+  align-items: baseline;
+  grid-template-columns: 38px 38px 19px 1fr;
+  padding: 4px 10px 4px 0;
+}
+.diff .ln {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  font-size: 12px;
+  color: var(--muted);
+  user-select: none;
+  padding-right: 9px;
+}
+.diff .del {
+  color: var(--red);
+  background: color-mix(in srgb, var(--red) 9%, transparent);
+}
+.diff .add {
+  color: var(--green);
+  background: color-mix(in srgb, var(--green) 11%, transparent);
+}
+.dial {
+  display: block;
+  width: 150px;
+  height: 150px;
+  margin: auto;
+  max-width: 100%;
+  overflow: visible;
+}
+.run-test {
+  display: flex;
+  width: 100%;
+  gap: 12px;
+  align-items: center;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  text-align: left;
+}
+.run-test[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--tint);
+}
+.run-test .mono {
+  font-size: 12px;
+}
+.fig {
+  background: var(--bg);
+  border-radius: 12px;
+  padding: 12px;
+}
+.axis {
+  border-left: 3px solid var(--accent);
+  padding: 0 0 0 14px;
+}
+.rep-grid {
+  display: grid;
+  gap: 17px;
+  grid-template-columns: minmax(0, 1.7fr) minmax(285px, 1fr);
+  align-items: start;
+}
+.rep-metric {
+  font-size: 28px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 950px) {
+  .rep-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .versions button {
+    padding: 11px;
+    flex-basis: 120px;
+  }
+}
+@media (max-width: 500px) {
+  .versions {
+    gap: 5px;
+  }
+  .versions button {
+    flex-basis: 92px;
+    padding: 8px;
+    font-size: 13px;
+  }
+  .versions small {
+    font-size: 11px;
+  }
+  .versions .tag {
+    font-size: 11px;
+    padding: 2px 5px;
+  }
+  .diff .mono {
+    font-size: 12px;
+  }
+  .diff > div {
+    grid-template-columns: 27px 27px 13px 1fr;
+  }
+}

@@ -1,0 +1,260 @@
+import Papa from 'papaparse'
+import { uid } from './data.js'
+export const labels = ['不具合を修正', '新たな不具合', '動作に変化なし', '要件外の変更', '判断を保留']
+export const empty = { cases: [], annotations: [] }
+export function validate(d) {
+  return (
+    d &&
+    Array.isArray(d.cases) &&
+    Array.isArray(d.annotations) &&
+    d.cases.every(
+      (r) =>
+        r &&
+        typeof r.id === 'string' &&
+        typeof r.task === 'string' &&
+        typeof r.learner === 'string' &&
+        Array.isArray(r.steps) &&
+        r.steps.length &&
+        r.steps.every(
+          (s) =>
+            ['id', 'code', 'feedback', 'source', 'at', 'output'].every(
+              (k) => typeof s[k] === 'string',
+            ) &&
+            Array.isArray(s.tests) &&
+            s.tests.every((t) => ['name', 'expected', 'actual'].every((k) => typeof t[k] === 'string')),
+        ),
+    ) &&
+    d.annotations.every(
+      (n) =>
+        n &&
+        typeof n.id === 'string' &&
+        typeof n.who === 'string' &&
+        typeof n.memo === 'string' &&
+        labels.includes(n.label),
+    )
+  )
+}
+const clock = (v) =>
+  [0, 30, 45].map((m) => ({
+    name: '3:' + String(m).padStart(2, '0'),
+    expected: String(90 + m / 2),
+    actual: String(v === 2 ? 90 : 90 + m / 2),
+  }))
+function example(id, task, learner, rows) {
+  return {
+    id,
+    task,
+    learner,
+    steps: rows.map(([code, feedback, source, tests, output = ''], i) => ({
+      id: id + '-' + i,
+      code,
+      feedback,
+      source,
+      tests,
+      output,
+      at: '10:' + String(i * 8 + 5).padStart(2, '0'),
+    })),
+  }
+}
+const expect = (a, b) => [
+  { name: '底辺10、高さ4', expected: '20', actual: a },
+  { name: '底辺5、高さ3', expected: '7.5', actual: b },
+]
+export const demo = {
+  cases: [
+    example('clock', 'アナログ時計の時針', 'P-018', [
+      [
+        'float h = hour() % 12;\nfloat m = minute();\nfloat angle = 30*h + m/2.0;\nrotate(radians(angle));',
+        '分の経過に合わせて、時針を少しずつ進めてください。',
+        '課題',
+        clock(1),
+      ],
+      [
+        'float h = hour() % 12;\nfloat m = minute();\nfloat angle = 30*h;\nrotate(radians(angle));',
+        '時針の計算に「分」は必要ですか？',
+        'TA',
+        clock(2),
+      ],
+      [
+        'float h = hour() % 12;\nfloat m = minute();\nfloat angle = 30*h + 0.5*m;\nrotate(radians(angle));',
+        '3時30分には、時針は3と4の中間を指すはずです。',
+        'AI',
+        clock(3),
+      ],
+    ]),
+    example('triangle', '三角形の面積', 'P-034', [
+      ['int area = base * h;', '三角形の面積を求めてください。', '課題', expect('40', '15')],
+      ['int area = base * h / 2;', '長方形の面積と比較しましょう。', '教員', expect('20', '7')],
+      ['float area = base * h / 2.0;', '整数の割り算ではどうなりますか？', 'AI', expect('20', '7.5')],
+    ]),
+    example('loop', '反復と条件分岐', 'P-062', [
+      [
+        'for(int i=1; i<=5; i++) print(i);',
+        '1から5まで順番に出力します。',
+        '課題',
+        [{ name: '標準出力', expected: '12345', actual: '12345' }],
+      ],
+      [
+        'for(int i=0; i<5; i++) print(i+1);',
+        '0始まりでも同じ結果にできますか？',
+        'TA',
+        [{ name: '標準出力', expected: '12345', actual: '12345' }],
+      ],
+    ]),
+  ],
+  annotations: [],
+}
+export function compareLines(a, b) {
+  const x = a == null ? [] : a.split('\n'),
+    y = b.split('\n')
+  const out = []
+  const add = (type, left, right, text) => out.push({ type, left, right, text })
+  let start = 0,
+    end = 0
+  while (start < x.length && start < y.length && x[start] === y[start]) {
+    add('same', start + 1, start + 1, x[start])
+    start++
+  }
+  while (end < Math.min(x.length, y.length) - start && x[x.length - 1 - end] === y[y.length - 1 - end])
+    end++
+  let i = start,
+    j = start
+  const n = x.length - end,
+    m = y.length - end
+  if ((n - start) * (m - start) > 850000 || Math.max(n - start, m - start) > 6000) {
+    while (i < n) {
+      add('del', i + 1, null, x[i])
+      i++
+    }
+    while (j < m) {
+      add('add', null, j + 1, y[j])
+      j++
+    }
+  } else {
+    const dp = Array.from({ length: n - start + 1 }, () => new Uint16Array(m - start + 1))
+    for (let s = n - 1; s >= start; s--)
+      for (let t = m - 1; t >= start; t--)
+        dp[s - start][t - start] =
+          x[s] === y[t]
+            ? 1 + dp[s - start + 1][t - start + 1]
+            : Math.max(dp[s - start + 1][t - start], dp[s - start][t - start + 1])
+    while (i < n || j < m) {
+      if (i < n && j < m && x[i] === y[j]) {
+        add('same', i + 1, j + 1, x[i])
+        i++
+        j++
+      } else if (i < n && (j >= m || dp[i - start + 1][j - start] >= dp[i - start][j - start + 1])) {
+        add('del', i + 1, null, x[i])
+        i++
+      } else {
+        add('add', null, j + 1, y[j])
+        j++
+      }
+    }
+  }
+  for (let k = end; k > 0; k--) add('same', x.length - k + 1, y.length - k + 1, y[y.length - k])
+  return out
+}
+export const passed = (s) => s.tests.filter((t) => t.actual === t.expected).length
+export const trend = (prev, s) => {
+  if (!prev || !prev.tests.length || !s?.tests.length) return '比較不可'
+  const pairs = prev.tests
+    .map((t) => [t, s.tests.find((t2) => t2.name === t.name && t2.expected === t.expected)])
+    .filter((x) => x[1])
+  if (!pairs.length) return '比較不可'
+  const changes = pairs.map(
+    ([a, b]) => Number(b.expected === b.actual) - Number(a.expected === a.actual),
+  )
+  return changes.includes(-1)
+    ? changes.includes(1)
+      ? '改善と後退'
+      : '後退'
+    : changes.includes(1)
+      ? '改善'
+      : '通過状況は同じ'
+}
+export const template = Papa.unparse([
+  ['case_id', 'learner', 'task', 'order', 'timestamp', 'code', 'source', 'feedback', 'output', 'tests'],
+  [
+    'A1',
+    'P-101',
+    '加算',
+    1,
+    '10:00',
+    'print(1-1);',
+    '課題',
+    '1と1の和を表示',
+    '0',
+    JSON.stringify([{ name: '出力', expected: '2', actual: '0' }]),
+  ],
+  [
+    'A1',
+    'P-101',
+    '加算',
+    2,
+    '10:04',
+    'print(1+1);',
+    'TA',
+    '演算子を見直す',
+    '2',
+    JSON.stringify([{ name: '出力', expected: '2', actual: '2' }]),
+  ],
+])
+export function parseCases(raw) {
+  const input = raw.trim()
+  const csv = !input.startsWith('[')
+  const parsed = csv
+    ? Papa.parse(input, { header: true, skipEmptyLines: 'greedy', transformHeader: (x) => x.trim() })
+    : { data: JSON.parse(input), errors: [] }
+  if (parsed.errors.some((e) => e.type !== 'Delimiter'))
+    throw Error('CSVの列数・引用符を確認してください。')
+  if (!Array.isArray(parsed.data) || !parsed.data.length || parsed.data.length > 12000)
+    throw Error('1〜12,000行のCSVまたはJSON配列を指定してください。')
+  const grouped = new Map()
+  for (const [i, r] of parsed.data.entries()) {
+    const line = i + 1
+    const learner = String(r.learner ?? r['学習者'] ?? '').trim(),
+      task = String(r.task ?? r['課題'] ?? '').trim(),
+      order = Number(r.order ?? r['提出回']),
+      code = r.code ?? r['コード']
+    if (!task || !learner || !Number.isSafeInteger(order) || order < 1 || typeof code !== 'string')
+      throw Error(line + '件目の learner, task, order, code を確認してください。')
+    const key = String(r.case_id || JSON.stringify([learner, task]))
+    const group = grouped.get(key) || { id: uid(), learner, task, steps: [] }
+    if (group.learner !== learner || task !== group.task || group.steps.some((t) => t.order === order))
+      throw Error(line + '件目のケースIDまたは提出順が重複しています。')
+    let tests = []
+    try {
+      const data = r.tests || r['テスト']
+      if (data)
+        tests = (typeof data === 'string' ? JSON.parse(data) : data).map((t) => {
+          if (!t.name || t.expected == null || t.actual == null) throw Error()
+          return { name: String(t.name), actual: String(t.actual), expected: String(t.expected) }
+        })
+      if (new Set(tests.map((t) => t.name)).size !== tests.length) throw Error()
+    } catch {
+      throw Error(line + '件目のtests列はname, expected, actualを持つ配列で指定してください。')
+    }
+    if (code.split('\n').length > 6000) throw Error(line + '件目のコードは6,000行以内にしてください。')
+    group.steps.push({
+      order,
+      id: uid(),
+      code: code.replace(/\r\n/g, '\n'),
+      feedback: String(r.feedback ?? r['指摘'] ?? ''),
+      source: String(r.source ?? r['指摘者'] ?? ''),
+      output: String(r.output ?? r['出力'] ?? ''),
+      at: String(r.timestamp ?? r['時刻'] ?? ''),
+      tests,
+    })
+    grouped.set(key, group)
+  }
+  return Array.from(grouped.values()).map((g) => ({
+    ...g,
+    steps: g.steps.sort((a, b) => a.order - b.order),
+  }))
+}
+export function transitions(cases) {
+  return cases.flatMap((c) =>
+    c.steps.slice(1).map((s, i) => ({ c, s, i: i + 1, trend: trend(c.steps[i], s) })),
+  )
+}
