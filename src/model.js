@@ -258,3 +258,40 @@ export function transitions(cases) {
     c.steps.slice(1).map((s, i) => ({ c, s, i: i + 1, trend: trend(c.steps[i], s) })),
   )
 }
+
+// A temporary regression requires the same input and reference output throughout.
+export function recoveries(cases) {
+  const rows = []
+  for (const c of cases) {
+    if (c.steps.length < 3) continue
+    const ongoing = new Map()
+    for (const [i, s] of c.steps.entries()) {
+      const keys = new Set()
+      for (const t of s.tests) {
+        const key = JSON.stringify([t.name, t.expected])
+        keys.add(key)
+        const last = ongoing.get(key)
+        if (t.actual === t.expected) {
+          if (last?.failed !== undefined)
+            rows.push({ c, name: t.name, start: last.start, failed: last.failed, recovered: i })
+          ongoing.set(key, { start: i })
+        } else if (last && last.failed === undefined) {
+          last.failed = i
+        }
+      }
+      for (const key of ongoing.keys()) if (!keys.has(key)) ongoing.delete(key)
+    }
+  }
+  return rows
+}
+export function changeTable(cases, hidden = false) {
+  const rows = new Map()
+  for (const item of transitions(cases)) {
+    const key = hidden ? '全体' : item.s.source || '指摘者の記録なし'
+    if (!rows.has(key)) rows.set(key, { name: key, counts: {}, n: 0 })
+    const x = rows.get(key)
+    x.n++
+    x.counts[item.trend] = (x.counts[item.trend] || 0) + 1
+  }
+  return [...rows.values()]
+}

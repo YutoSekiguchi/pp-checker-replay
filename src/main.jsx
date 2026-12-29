@@ -1,3 +1,4 @@
+import { useFinder } from './ui'
 import { useState as S, useEffect as E, useMemo as M, useRef as R } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
@@ -159,6 +160,7 @@ function Dial({ test: t }) {
     </div>
   )
 }
+import { recoveries, changeTable } from './model'
 function App() {
   const { data: d, set, page, go, notify, fail } = useApp()
   const [id, C] = S(''),
@@ -172,7 +174,8 @@ function App() {
     [filter, H] = S('すべて'),
     [label, L] = S(''),
     [memo, N] = S(''),
-    [name, U] = S(false)
+    [name, U] = S(false),
+    [changesOnly, showChanges] = S(false)
   const c = d.cases.find((x) => x.id === id) || d.cases[0]
   const i = c ? clamp(idx, 0, c.steps.length - 1) : 0
   const s = c?.steps[i],
@@ -181,6 +184,16 @@ function App() {
     view = s?.tests[test] || s?.tests[0]
   const dif = M(() => (s ? compareLines(i ? against?.code : null, s.code) : []), [s, against, i])
   const items = M(() => transitions(d.cases), [d.cases])
+  const rescued = M(() => recoveries(d.cases), [d.cases])
+  const temporary = rescued.filter((r) => r.c.id === c?.id)
+  const historyByStep = M(() => {
+    const map = new Map()
+    for (const note of d.annotations) {
+      if (!map.has(note.step)) map.set(note.step, [])
+      map.get(note.step).push(note)
+    }
+    return map
+  }, [d.annotations])
   const mine = d.annotations.find((a) => a.step === s?.id && a.who === who)
   const dirty = label !== (mine?.label || '') || memo !== (mine?.memo || '')
   E(() => {
@@ -285,9 +298,17 @@ function App() {
         )),
   )
   const multi = items
-    .map((t) => ({ ...t, notes: d.annotations.filter((n) => n.step === t.s.id) }))
+    .map((t) => ({ ...t, notes: historyByStep.get(t.s.id) || [] }))
     .filter((t) => t.notes.length > 1)
   const agreed = multi.filter((t) => new Set(t.notes.map((n) => n.label)).size === 1)
+  useFinder(() =>
+    d.cases.map((c) => ({
+      label: c.learner + ' ・ ' + c.task,
+      type: '事例',
+      text: c.steps.map((s) => s.feedback).join(' '),
+      action: () => pick(c),
+    })),
+  )
   return (
     <>
       {page === 'replay' && (
@@ -357,6 +378,30 @@ function App() {
                   </button>
                 ))}
               </div>
+              {temporary.length > 0 && (
+                <div className="notice between">
+                  <div className="grow">
+                    <b>途中で不一致になり、その後戻ったテスト</b>
+                    <p>
+                      {temporary
+                        .slice(0, 4)
+                        .map((r) => r.name)
+                        .join('、')}
+                      　全{temporary.length}件
+                    </p>
+                  </div>
+                  <Btn
+                    variant="small"
+                    onClick={() => {
+                      const t = temporary[0]
+                      pick(c, t.failed)
+                      T(c.steps[t.failed].tests.findIndex((k) => k.name === t.name))
+                    }}
+                  >
+                    最初の変化へ
+                  </Btn>
+                </div>
+              )}
               <div className="rep-grid">
                 <div className="stack">
                   <Section
@@ -388,8 +433,19 @@ function App() {
                           <Tag tone="red">削除 {dif.filter((x) => x.type === 'del').length}</Tag>
                           <small>左が変更前、右が変更後の行番号</small>
                         </div>
+                        <label className="check">
+                          <input
+                            type="checkbox"
+                            checked={changesOnly}
+                            onChange={(e) => showChanges(e.target.checked)}
+                          />
+                          変更行だけを表示
+                        </label>
+                        {changesOnly && dif.every((l) => l.type === 'same') && (
+                          <small>変更はありません</small>
+                        )}
                         <div className="diff">
-                          {dif.map((l, j) => (
+                          {(changesOnly ? dif.filter((l) => l.type !== 'same') : dif).map((l, j) => (
                             <div key={j} className={l.type}>
                               <span className="ln">{l.left}</span>
                               <span className="ln">{l.right}</span>
@@ -405,6 +461,7 @@ function App() {
                   </Section>
                   <Section
                     title="変更の分類"
+                    className="classify"
                     actions={
                       <Btn variant="small" onClick={() => U(true)}>
                         {who} を変更
@@ -451,9 +508,31 @@ function App() {
                     )}
                   </Section>
                 </div>
-                <Section title="テスト結果" actions={i ? <Tag tone={tone(change)}>{change}</Tag> : null}>
+                <Section
+                  className="results"
+                  title="テスト結果"
+                  actions={i ? <Tag tone={tone(change)}>{change}</Tag> : null}
+                >
                   <div className="stack compact">
                     {c.id === 'clock' && view && <Dial test={view} />}
+                    {i > 0 &&
+                      view &&
+                      before?.tests.some(
+                        (t) => t.name === view.name && t.expected === view.expected,
+                      ) && (
+                        <div className="notice">
+                          <b>{view.name}</b>
+                          <p className="pre">
+                            前回{' '}
+                            {
+                              before.tests.find(
+                                (t) => t.name === view.name && t.expected === view.expected,
+                              ).actual
+                            }{' '}
+                            → 今回 {view.actual}
+                          </p>
+                        </div>
+                      )}
                     {s.output && <pre className="fig">{s.output}</pre>}
                     {s.tests.map((t, k) => (
                       <button
@@ -613,6 +692,62 @@ function App() {
                 </div>
               </Section>
             </div>
+            <Section
+              title="一致から不一致を経て、再び一致したテスト"
+              actions={<Tag>{rescued.length} 件</Tag>}
+            >
+              <div className="list">
+                {!rescued.length && (
+                  <p className="muted">同じテストと期待値が3回以上続く記録で検出します。</p>
+                )}
+                {rescued.slice(0, 120).map((t, j) => (
+                  <div className="between" key={j}>
+                    <div>
+                      <b>
+                        {t.c.learner}　{t.c.task}
+                      </b>
+                      <p className="muted">
+                        {t.name}　{t.start + 1}回目 ○ → {t.failed + 1}回目 × → {t.recovered + 1}回目 ○
+                      </p>
+                    </div>
+                    <Btn
+                      onClick={() => {
+                        pick(t.c, t.failed)
+                        T(t.c.steps[t.failed].tests.findIndex((x) => x.name === t.name))
+                      }}
+                    >
+                      変化を開く
+                    </Btn>
+                  </div>
+                ))}
+              </div>
+              {rescued.length > 120 && <small>先頭120件を表示</small>}
+            </Section>
+            <Section title="直前のフィードバック別の変化">
+              <div className="scroller">
+                <table>
+                  <thead>
+                    <tr>
+                      {['指摘者', '比較数', '改善', '後退', '両方', '同じ', '比較不可'].map((v) => (
+                        <th key={v}>{v}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {changeTable(d.cases, blind).map((x) => (
+                      <tr key={x.name}>
+                        <td>{x.name}</td>
+                        <td>{x.n}</td>
+                        {['改善', '後退', '改善と後退', '通過状況は同じ', '比較不可'].map((t) => (
+                          <td key={t}>{x.counts[t] || 0}</td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <small>同一のテストに対する通過状況の比較です。因果や指導者の優劣は示しません。</small>
+            </Section>
             <Section title="複数人で評価した変更">
               <div className="list">
                 {multi.map((t) => (

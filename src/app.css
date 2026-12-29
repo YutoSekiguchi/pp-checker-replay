@@ -130,3 +130,32 @@
     grid-template-columns: 27px 27px 13px 1fr;
   }
 }
+@media (max-width: 950px) {
+  .rep-grid > .stack {
+    display: contents;
+  }
+  .rep-grid .classify {
+    order: 4;
+  }
+  .rep-grid .results {
+    order: 3;
+  }
+  .rep-grid .results .fig:has(svg) {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .rep-grid .results .fig .dial {
+    width: 115px;
+    height: 115px;
+  }
+  .rep-grid .results .fig .row {
+    flex: 1;
+    min-width: 95px;
+    flex-direction: column;
+  }
+  .rep-grid .run-test {
+    padding: 7px 10px;
+  }
+}

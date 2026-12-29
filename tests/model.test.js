@@ -59,3 +59,18 @@ test('diff round trip including blank lines', () => {
     )
   }
 })
+import { recoveries, changeTable } from '../src/model.js'
+test('detect only uninterrupted recoveries', () => {
+  const c = demo.cases[0]
+  assert.equal(recoveries([c]).length, 2)
+  assert.equal(
+    recoveries([{ ...c, steps: [c.steps[0], c.steps[1], { ...c.steps[2], tests: [] }, c.steps[2]] }])
+      .length,
+    0,
+  )
+})
+test('hide evaluator labels in grouped analysis', () => {
+  const r = changeTable(demo.cases, true)
+  assert.equal(r.length, 1)
+  assert.equal(r[0].n, 5)
+})
