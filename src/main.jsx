@@ -160,7 +160,7 @@ function Dial({ test: t }) {
     </div>
   )
 }
-import { recoveries, changeTable } from './model'
+import { recoveries, changeTable, fields, prepareCases, mapCases, readRatings } from './model'
 function App() {
   const { data: d, set, page, go, notify, fail } = useApp()
   const [id, C] = S(''),
@@ -170,6 +170,9 @@ function App() {
     [blind, B] = S(false),
     [who, W] = S('評価者A'),
     [file, F] = S(null),
+    [mapping, columns] = S(null),
+    [ratings, Raters] = S(null),
+    [disagreement, dispute] = S(false),
     [q, Q] = S(''),
     [filter, H] = S('すべて'),
     [label, L] = S(''),
@@ -209,8 +212,16 @@ function App() {
   const confirmChange = () => !dirty || confirm('未保存の分類を破棄して移動しますか？')
   function pick(row, num = 1, override = false) {
     if (override || confirmChange()) {
+      const target = clamp(num, 0, row.steps.length - 1)
+      const newTest =
+        row.id === c?.id && view
+          ? row.steps[target].tests.findIndex(
+              (t) => t.name === view.name && t.expected === view.expected,
+            )
+          : -1
+      T(newTest >= 0 ? newTest : 0)
       C(row.id)
-      I(clamp(num, 0, row.steps.length - 1))
+      I(target)
       if (page !== 'replay') go('replay')
     }
   }
@@ -220,6 +231,15 @@ function App() {
       pick(c, i + (e.key === 'ArrowRight' ? 1 : -1))
     }
   })
+  E(() => {
+    if (!dirty) return
+    const warn = (e) => {
+      e.preventDefault()
+      e.returnValue = ''
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [dirty])
   const change = trend(before, s)
   const annotated = new Set(d.annotations.filter((a) => a.who === who).map((a) => a.step))
   const next = items.find((t) => t.s.id !== s?.id && !annotated.has(t.s.id))
@@ -270,7 +290,7 @@ function App() {
       ],
     ]
     for (const { c, s, i, trend } of items) {
-      const notes = d.annotations.filter((n) => n.step === s.id)
+      const notes = historyByStep.get(s.id) || []
       for (const n of notes.length ? notes : [null])
         rows.push([
           c.learner,
@@ -301,6 +321,8 @@ function App() {
     .map((t) => ({ ...t, notes: historyByStep.get(t.s.id) || [] }))
     .filter((t) => t.notes.length > 1)
   const agreed = multi.filter((t) => new Set(t.notes.map((n) => n.label)).size === 1)
+  const disputed = multi.filter((t) => new Set(t.notes.map((n) => n.label)).size > 1)
+  const present = disagreement ? disputed : multi
   useFinder(() =>
     d.cases.map((c) => ({
       label: c.learner + ' ・ ' + c.task,
@@ -644,6 +666,13 @@ function App() {
       {page === 'report' && (
         <>
           <Heading title="修正の分析" note="隣り合う提出の組を1件として集計します。">
+            <FileBtn
+              accept=".csv"
+              disabled={!items.length}
+              onFile={async (f) => Raters(readRatings(await textOf(f, 16), d))}
+            >
+              他の評価者のCSV
+            </FileBtn>
             <Btn icon={Download} variant="primary" disabled={!items.length} onClick={exportCsv}>
               分類結果をCSV
             </Btn>
@@ -748,12 +777,27 @@ function App() {
               </div>
               <small>同一のテストに対する通過状況の比較です。因果や指導者の優劣は示しません。</small>
             </Section>
-            <Section title="複数人で評価した変更">
+            <Section
+              title="複数人で評価した変更"
+              actions={
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={disagreement}
+                    onChange={(e) => dispute(e.target.checked)}
+                  />
+                  意見が異なる箇所のみ（{disputed.length}件）
+                </label>
+              }
+            >
+              {disagreement && multi.length > 0 && !disputed.length && (
+                <small>評価が異なる箇所はありません。</small>
+              )}
               <div className="list">
-                {multi.map((t) => (
+                {present.map((t) => (
                   <div className="between" key={t.s.id}>
                     <span>
-                      {t.c.learner} ・ {t.c.task} （{t.i + 1}回目）
+                      {t.c.learner} ・ {t.c.task} （{t.s.order ?? t.i + 1}回目）
                     </span>
                     <div className="row">
                       {t.notes.map((n) => (
@@ -790,10 +834,16 @@ function App() {
               <FileBtn
                 variant="primary"
                 accept=".csv,.json,.tsv"
-                onFile={async (f) => F(parseCases(await textOf(f, 16)))}
+                onFile={async (f) => {
+                  F(null)
+                  const result = prepareCases(await textOf(f, 16))
+                  if (result.cases) F(result.cases)
+                  else columns(result)
+                }}
               >
                 ファイルを選ぶ
               </FileBtn>
+              <small>列名が見本と違うCSV・TSVは、ファイルを選んだ後に列の対応を指定できます。</small>
               {file && (
                 <div className="notice stack compact">
                   <strong>
@@ -807,6 +857,7 @@ function App() {
                   <Btn
                     variant="primary"
                     onClick={() => {
+                      if (!confirmChange()) return
                       set({ ...d, cases: [...file, ...d.cases] })
                       C(file[0].id)
                       I(1)
@@ -842,6 +893,66 @@ function App() {
             </Section>
           </div>
         </>
+      )}
+      {mapping && (
+        <Dialog
+          title="提出データの列を対応付ける"
+          wide
+          close={() => columns(null)}
+          save="プレビュー"
+          submit={(fd) => {
+            const result = mapCases(mapping.rows, Object.fromEntries(fd))
+            F(result)
+            columns(null)
+          }}
+        >
+          <p>
+            {mapping.rows.length}
+            行を検出。学習者、課題、提出回、コードは必須です。使わない列は取り込みません。
+          </p>
+          <div className="grid2">
+            {fields.map(([key, label], idx) => (
+              <Field key={key} label={label + (idx < 4 ? '（必須）' : '')}>
+                <select name={key} required={idx < 4} defaultValue={mapping.mapping[key]}>
+                  <option value="">{idx < 4 ? '列を選択' : '使わない'}</option>
+                  {mapping.headers.map((h) => (
+                    <option key={h} value={h}>
+                      {h}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            ))}
+          </div>
+          <small>
+            同じ課題で提出回が重なるときは事例IDも割り当ててください。テストはJSON配列の列のみ指定できます。
+          </small>
+        </Dialog>
+      )}
+      {ratings && (
+        <Dialog
+          title="分類結果を照合"
+          close={() => Raters(null)}
+          save="新しい分類を追加"
+          disabled={!ratings.notes.length}
+          submit={() => {
+            set({ ...d, annotations: [...d.annotations, ...ratings.notes] })
+            Raters(null)
+            notify(ratings.notes.length + '件の分類を追加しました')
+          }}
+        >
+          <div className="notice">
+            <b>追加できる分類　{ratings.notes.length}件</b>
+            <p>評価者　{[...new Set(ratings.notes.map((n) => n.who))].join('、') || 'なし'}</p>
+          </div>
+          <p>
+            同じ分類 {ratings.duplicates}件 ・ 同じ評価者の競合 {ratings.conflicts}件 ・
+            提出を特定できないもの {ratings.unmatched}件は追加しません。
+          </p>
+          <small>
+            匿名ID、課題名、前後の提出回を照合しています。別の調査で同じIDを使っていないか確認してください。登録済みの分類は保持します。
+          </small>
+        </Dialog>
       )}
       {name && (
         <Dialog

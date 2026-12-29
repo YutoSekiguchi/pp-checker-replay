@@ -74,3 +74,27 @@ test('hide evaluator labels in grouped analysis', () => {
   assert.equal(r.length, 1)
   assert.equal(r[0].n, 5)
 })
+
+import { prepareCases, mapCases, readRatings } from '../src/model.js'
+test('column mapper suggests aliases, skips unused fields and preserves quoted line breaks', () => {
+  const raw =
+    'anon,assignment,attempt,program,comment,ignore\nP,Task,2,"a\nb",see,b\nP,Task,1,original,,z'
+  const p = prepareCases(raw)
+  const selected = { ...p.mapping, learner: 'anon' }
+  assert.throws(() => mapCases(p.rows, p.mapping))
+  assert.throws(() => mapCases(p.rows, { ...selected, code: 'attempt' }))
+  const cases = mapCases(p.rows, selected)
+  assert.equal(cases[0].steps[1].code, 'a\nb')
+  assert.equal(cases[0].steps[1].feedback, 'see')
+  assert.ok(prepareCases(template).cases.length)
+})
+test('merge new raters without overwriting or guessing between duplicate examples', () => {
+  const cases = parseCases('learner,task,order,code\nP,T,3,a\nP,T,4,b')
+  const csv = '識別子,課題,直前の提出回,提出回,評価者,分類,メモ\nP,T,3,4,B,不具合を修正,ok'
+  const first = readRatings(csv, { ...empty, cases })
+  assert.equal(first.notes.length, 1)
+  const current = { cases, annotations: first.notes }
+  assert.equal(readRatings(csv, current).duplicates, 1)
+  assert.equal(readRatings(csv.replace('ok', 'different'), current).conflicts, 1)
+  assert.equal(readRatings(csv, { ...current, cases: [...cases, ...cases] }).unmatched, 1)
+})

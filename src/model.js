@@ -20,6 +20,7 @@ export function validate(d) {
             ['id', 'code', 'feedback', 'source', 'at', 'output'].every(
               (k) => typeof s[k] === 'string',
             ) &&
+            (s.order === undefined || (Number.isSafeInteger(s.order) && s.order > 0)) &&
             Array.isArray(s.tests) &&
             s.tests.every((t) => ['name', 'expected', 'actual'].every((k) => typeof t[k] === 'string')),
         ),
@@ -28,6 +29,7 @@ export function validate(d) {
       (n) =>
         n &&
         typeof n.id === 'string' &&
+        typeof n.step === 'string' &&
         typeof n.who === 'string' &&
         typeof n.memo === 'string' &&
         labels.includes(n.label),
@@ -158,8 +160,9 @@ export function compareLines(a, b) {
 export const passed = (s) => s.tests.filter((t) => t.actual === t.expected).length
 export const trend = (prev, s) => {
   if (!prev || !prev.tests.length || !s?.tests.length) return '比較不可'
+  const current = new Map(s.tests.map((t) => [t.name, t]))
   const pairs = prev.tests
-    .map((t) => [t, s.tests.find((t2) => t2.name === t.name && t2.expected === t.expected)])
+    .map((t) => [t, current.get(t.name)?.expected === t.expected ? current.get(t.name) : null])
     .filter((x) => x[1])
   if (!pairs.length) return '比較不可'
   const changes = pairs.map(
@@ -294,4 +297,120 @@ export function changeTable(cases, hidden = false) {
     x.counts[item.trend] = (x.counts[item.trend] || 0) + 1
   }
   return [...rows.values()]
+}
+
+export const fields = [
+  ['learner', '学習者', ['学習者ID', '匿名ID', 'learner_id', 'student_id', '識別子']],
+  ['task', '課題', ['課題名', 'assignment', 'problem', 'problem_id']],
+  ['order', '提出回', ['提出順', 'attempt', 'attempt_no', 'revision', 'sequence']],
+  ['code', 'コード', ['提出コード', 'ソースコード', 'source_code', 'program', 'answer']],
+  ['feedback', '指摘', ['コメント', 'comment', '指摘内容']],
+  ['source', '指摘者', ['author', 'reviewer', '評価元']],
+  ['timestamp', '時刻', ['提出時刻', '提出日時', 'date', 'submitted_at']],
+  ['case_id', '事例ID', ['事例', 'ケースID']],
+  ['output', '出力', ['実行結果', 'result', 'stdout']],
+  ['tests', 'テスト', ['test_results', 'テスト結果']],
+]
+export function prepareCases(text) {
+  const input = text.trim()
+  if (input.startsWith('[')) return { cases: parseCases(input) }
+  const parsed = Papa.parse(input, {
+    header: true,
+    skipEmptyLines: 'greedy',
+    transformHeader: (t) => t.trim(),
+  })
+  if (parsed.errors.some((e) => e.type !== 'Delimiter') || parsed.meta.renamedHeaders)
+    throw Error('CSVの列数、引用符、重複した見出しを確認してください。')
+  if (!parsed.data.length || parsed.data.length > 12000)
+    throw Error('1〜12,000件の提出を指定してください。')
+  const headers = parsed.meta.fields
+  if (
+    headers.length > 150 ||
+    headers.some((h) => !h || ['__proto__', 'prototype', 'constructor'].includes(h))
+  )
+    throw Error('見出しが空か、使えない名前が含まれます。150列以内のCSVを選択してください。')
+  const mapping = Object.fromEntries(
+    fields.map(([key, ja, other]) => [
+      key,
+      [key, ja, ...other]
+        .map((c) => headers.find((h) => h.toLowerCase() === c.toLowerCase()))
+        .find(Boolean) || '',
+    ]),
+  )
+  const needs =
+    fields.some(
+      ([key, ja], i) => (i < 4 && !mapping[key]) || (mapping[key] && ![key, ja].includes(mapping[key])),
+    ) || headers.some((h) => !Object.values(mapping).includes(h))
+  if (!needs) return { cases: parseCases(input) }
+  return { headers, mapping, rows: parsed.data }
+}
+export function mapCases(rows, mapping) {
+  const used = new Set()
+  for (const [i, [key, label]] of fields.entries()) {
+    if (!mapping[key]) {
+      if (i < 4) throw Error(label + 'の列を指定してください。')
+      continue
+    }
+    if (used.has(mapping[key])) throw Error('同じ列を複数の項目に使用できません。')
+    used.add(mapping[key])
+  }
+  return parseCases(
+    JSON.stringify(
+      rows.map((row) =>
+        Object.fromEntries(
+          fields.filter(([key]) => mapping[key]).map(([key]) => [key, row[mapping[key]]]),
+        ),
+      ),
+    ),
+  )
+}
+// Ratings may come from a separate browser. Never guess when two cases have
+// the same identifier, exercise and submission numbers.
+export function readRatings(text, data) {
+  const csv = Papa.parse(text.trim(), { header: true, skipEmptyLines: 'greedy' })
+  if (
+    csv.errors.length ||
+    !csv.data.length ||
+    csv.data.length > 50000 ||
+    !['識別子', '課題', '直前の提出回', '提出回', '評価者', '分類', 'メモ'].every((k) =>
+      csv.meta.fields.includes(k),
+    )
+  )
+    throw Error('「分類結果をCSV」で書き出したファイルを指定してください。')
+  const key = (student, task, a, b) => JSON.stringify([student, task, Number(a), Number(b)])
+  const choices = new Map()
+  for (const { c, s, i } of transitions(data.cases)) {
+    const k = key(c.learner, c.task, c.steps[i - 1].order ?? i, s.order ?? i + 1)
+    choices.set(k, choices.has(k) ? null : s.id)
+  }
+  const byPair = (a, b) => JSON.stringify([a, b])
+  const current = new Map(data.annotations.map((a) => [byPair(a.step, a.who), a]))
+  const notes = []
+  let conflicts = 0,
+    unmatched = 0,
+    duplicates = 0
+  for (const r of csv.data) {
+    if (!r['分類']) continue
+    if (!r['評価者']?.trim() || !labels.includes(r['分類']))
+      throw Error('評価者名または分類が不正です。')
+    const step = choices.get(key(r['識別子'], r['課題'], r['直前の提出回'], r['提出回']))
+    if (!step) {
+      unmatched++
+      continue
+    }
+    const who = r['評価者'].trim(),
+      memo = r['メモ'] || '',
+      label = r['分類'],
+      pair = byPair(step, who)
+    const prior = current.get(pair)
+    if (prior) {
+      if (prior.memo === memo && prior.label === label) duplicates++
+      else conflicts++
+      continue
+    }
+    const note = { id: uid(), who, step, memo, label, at: new Date().toISOString() }
+    current.set(pair, note)
+    notes.push(note)
+  }
+  return { notes, unmatched, conflicts, duplicates }
 }
