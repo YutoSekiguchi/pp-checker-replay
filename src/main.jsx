@@ -1,13 +1,11 @@
-import { useFinder } from './ui'
-import { useState as S, useEffect as E, useMemo as M, useRef as R } from 'react'
-import { createRoot } from 'react-dom/client'
 import {
+  useFinder,
+  useEditing,
   Boundary,
   Workspace,
   Dialog,
   Btn,
   Tag,
-  Link,
   Heading,
   Field,
   Section,
@@ -18,44 +16,24 @@ import {
   Meter,
   useKeys,
   useApp,
-  form,
   required,
 } from './ui'
-import {
-  uid,
-  localDay,
-  dateText,
-  daysLeft,
-  countdown,
-  clock,
-  safeURL,
-  download,
-  csv,
-  textOf,
-  replaceBy,
-  clamp,
-  repoLink,
-} from './data'
+import { useState, useEffect, useMemo } from 'react'
+import { createRoot } from 'react-dom/client'
+import { uid, localDay, download, csv, textOf, replaceBy, clamp } from './data'
 import './app.css'
-
 import {
   Rewind,
   Library,
   ChartNoAxesCombined,
   Upload,
-  FileDown,
   EyeOff,
-  Code2,
   StepBack,
   StepForward,
-  MessagesSquare,
   Download,
   ArrowRight,
   Check,
   Trash2,
-  BookOpen,
-  Tag as Label,
-  Clock3,
   ChevronRight,
 } from 'lucide-react'
 import {
@@ -68,7 +46,12 @@ import {
   transitions,
   compareLines,
   template,
-  parseCases,
+  recoveries,
+  changeTable,
+  fields,
+  prepareCases,
+  mapCases,
+  readRatings,
 } from './model'
 const nav = [
   ['replay', 'リプレイ', Rewind],
@@ -108,15 +91,20 @@ function Dial({ test: t }) {
         aria-label={t.name + ' 期待 ' + t.expected + '度、実測 ' + t.actual + '度'}
       >
         <circle r="73" fill="var(--paper)" stroke="var(--line)" strokeWidth="1.5" />
-        {Array.from({ length: 60 }, (_, i) => (
-          <path
-            key={i}
-            d={i % 5 ? 'M0 -69v2' : 'M0 -69v5'}
-            transform={'rotate(' + i * 6 + ')'}
-            stroke="var(--muted)"
-            opacity={i % 5 ? 0.35 : 1}
-          />
-        ))}
+        {Array.from(
+          {
+            length: 60,
+          },
+          (_, i) => (
+            <path
+              key={i}
+              d={i % 5 ? 'M0 -69v2' : 'M0 -69v5'}
+              transform={'rotate(' + i * 6 + ')'}
+              stroke="var(--muted)"
+              opacity={i % 5 ? 0.35 : 1}
+            />
+          ),
+        )}
         {[12, 3, 6, 9].map((n, i) => (
           <text
             key={n}
@@ -153,43 +141,47 @@ function Dial({ test: t }) {
         />
         <circle r="4" fill="var(--fg)" />
       </svg>
-      <div className="row" style={{ justifyContent: 'center' }}>
+      <div
+        className="row"
+        style={{
+          justifyContent: 'center',
+        }}
+      >
         <Tag>━ 提出 {t.actual}°</Tag>
         <Tag tone="amber">┄ 期待 {t.expected}°</Tag>
       </div>
     </div>
   )
 }
-import { recoveries, changeTable, fields, prepareCases, mapCases, readRatings } from './model'
 function App() {
-  const { data: d, set, page, go, notify, fail } = useApp()
-  const [id, C] = S(''),
-    [idx, I] = S(1),
-    [test, T] = S(1),
-    [mode, V] = S('prev'),
-    [blind, B] = S(false),
-    [who, W] = S('評価者A'),
-    [file, F] = S(null),
-    [mapping, columns] = S(null),
-    [ratings, Raters] = S(null),
-    [disagreement, dispute] = S(false),
-    [q, Q] = S(''),
-    [filter, H] = S('すべて'),
-    [label, L] = S(''),
-    [memo, N] = S(''),
-    [name, U] = S(false),
-    [changesOnly, showChanges] = S(false)
+  const { data: d, set, page, go, notify } = useApp()
+  const [id, setId] = useState(''),
+    [idx, setIdx] = useState(1),
+    [test, setTest] = useState(1),
+    [mode, setMode] = useState('prev'),
+    [blind, setBlind] = useState(false),
+    [who, setWho] = useState('評価者A'),
+    [file, setFile] = useState(null),
+    [mapping, setMapping] = useState(null),
+    [ratings, setRatings] = useState(null),
+    [disagreement, setDisagreement] = useState(false),
+    [q, setQ] = useState(''),
+    [filter, setFilter] = useState('すべて'),
+    [label, setLabel] = useState(''),
+    [memo, setMemo] = useState(''),
+    [name, setName] = useState(false),
+    [changesOnly, setChangesOnly] = useState(false)
   const c = d.cases.find((x) => x.id === id) || d.cases[0]
   const i = c ? clamp(idx, 0, c.steps.length - 1) : 0
   const s = c?.steps[i],
     before = c?.steps[i - 1],
     against = mode === 'first' ? c?.steps[0] : before,
     view = s?.tests[test] || s?.tests[0]
-  const dif = M(() => (s ? compareLines(i ? against?.code : null, s.code) : []), [s, against, i])
-  const items = M(() => transitions(d.cases), [d.cases])
-  const rescued = M(() => recoveries(d.cases), [d.cases])
+  const dif = useMemo(() => (s ? compareLines(i ? against?.code : null, s.code) : []), [s, against, i])
+  const items = useMemo(() => transitions(d.cases), [d.cases])
+  const rescued = useMemo(() => recoveries(d.cases), [d.cases])
   const temporary = rescued.filter((r) => r.c.id === c?.id)
-  const historyByStep = M(() => {
+  const historyByStep = useMemo(() => {
     const map = new Map()
     for (const note of d.annotations) {
       if (!map.has(note.step)) map.set(note.step, [])
@@ -199,15 +191,16 @@ function App() {
   }, [d.annotations])
   const mine = d.annotations.find((a) => a.step === s?.id && a.who === who)
   const dirty = label !== (mine?.label || '') || memo !== (mine?.memo || '')
-  E(() => {
-    L(mine?.label || '')
-    N(mine?.memo || '')
+  useEffect(() => {
+    setLabel(mine?.label || '')
+    setMemo(mine?.memo || '')
   }, [s?.id, mine, who])
-  E(() => {
+  useEffect(() => {
     if (page === 'replay')
-      document
-        .querySelector('.versions [aria-pressed=true]')
-        ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      document.querySelector('.versions [aria-pressed=true]')?.scrollIntoView({
+        block: 'nearest',
+        inline: 'nearest',
+      })
   }, [s?.id, page])
   const confirmChange = () => !dirty || confirm('未保存の分類を破棄して移動しますか？')
   function pick(row, num = 1, override = false) {
@@ -219,9 +212,9 @@ function App() {
               (t) => t.name === view.name && t.expected === view.expected,
             )
           : -1
-      T(newTest >= 0 ? newTest : 0)
-      C(row.id)
-      I(target)
+      setTest(newTest >= 0 ? newTest : 0)
+      setId(row.id)
+      setIdx(target)
       if (page !== 'replay') go('replay')
     }
   }
@@ -231,15 +224,7 @@ function App() {
       pick(c, i + (e.key === 'ArrowRight' ? 1 : -1))
     }
   })
-  E(() => {
-    if (!dirty) return
-    const warn = (e) => {
-      e.preventDefault()
-      e.returnValue = ''
-    }
-    window.addEventListener('beforeunload', warn)
-    return () => window.removeEventListener('beforeunload', warn)
-  }, [dirty])
+  useEditing(dirty, '分類メモがまだ保存されていません。')
   const change = trend(before, s)
   const annotated = new Set(d.annotations.filter((a) => a.who === who).map((a) => a.step))
   const next = items.find((t) => t.s.id !== s?.id && !annotated.has(t.s.id))
@@ -253,7 +238,10 @@ function App() {
       step: s.id,
       at: new Date().toISOString(),
     }
-    set({ ...d, annotations: replaceBy(d.annotations, entry) })
+    set({
+      ...d,
+      annotations: replaceBy(d.annotations, entry),
+    })
     notify('分類を記録しました')
     if (jump && next) pick(next.c, next.i, true)
   }
@@ -318,7 +306,10 @@ function App() {
         )),
   )
   const multi = items
-    .map((t) => ({ ...t, notes: historyByStep.get(t.s.id) || [] }))
+    .map((t) => ({
+      ...t,
+      notes: historyByStep.get(t.s.id) || [],
+    }))
     .filter((t) => t.notes.length > 1)
   const agreed = multi.filter((t) => new Set(t.notes.map((n) => n.label)).size === 1)
   const disputed = multi.filter((t) => new Set(t.notes.map((n) => n.label)).size > 1)
@@ -339,10 +330,14 @@ function App() {
             title="提出リプレイ"
             note="コメントの前後で、コードとテスト結果に何が起きたかをたどります。"
           >
-            <Btn icon={EyeOff} aria-pressed={blind} onClick={() => B(!blind)}>
-              {blind ? '指摘者を表示' : '指摘者を隠す'}
-            </Btn>
-            {importBtn}
+            {s && (
+              <>
+                <Btn icon={EyeOff} aria-pressed={blind} onClick={() => setBlind(!blind)}>
+                  {blind ? '指摘者を表示' : '指摘者を隠す'}
+                </Btn>
+                {importBtn}
+              </>
+            )}
           </Heading>
           {!s ? (
             nothing
@@ -350,7 +345,9 @@ function App() {
             <div className="stack compact">
               <div className="between">
                 <select
-                  style={{ maxWidth: '100%' }}
+                  style={{
+                    maxWidth: '100%',
+                  }}
                   aria-label="事例を選択"
                   value={c.id}
                   onChange={(e) => pick(d.cases.find((x) => x.id === e.target.value))}
@@ -417,7 +414,7 @@ function App() {
                     onClick={() => {
                       const t = temporary[0]
                       pick(c, t.failed)
-                      T(c.steps[t.failed].tests.findIndex((k) => k.name === t.name))
+                      setTest(c.steps[t.failed].tests.findIndex((k) => k.name === t.name))
                     }}
                   >
                     最初の変化へ
@@ -438,7 +435,7 @@ function App() {
                       i > 0 ? (
                         <Switches
                           value={mode}
-                          set={V}
+                          set={setMode}
                           items={[
                             ['prev', '前回と比較'],
                             ['first', '初回と比較'],
@@ -459,14 +456,14 @@ function App() {
                           <input
                             type="checkbox"
                             checked={changesOnly}
-                            onChange={(e) => showChanges(e.target.checked)}
+                            onChange={(e) => setChangesOnly(e.target.checked)}
                           />
                           変更行だけを表示
                         </label>
                         {changesOnly && dif.every((l) => l.type === 'same') && (
                           <small>変更はありません</small>
                         )}
-                        <div className="diff">
+                        <div className="diff" tabIndex={0} role="region" aria-label="コードの差分">
                           {(changesOnly ? dif.filter((l) => l.type !== 'same') : dif).map((l, j) => (
                             <div key={j} className={l.type}>
                               <span className="ln">{l.left}</span>
@@ -478,14 +475,16 @@ function App() {
                         </div>
                       </div>
                     ) : (
-                      <pre className="fig">{s.code || '（空のコード）'}</pre>
+                      <pre className="fig" tabIndex={0}>
+                        {s.code || '（空のコード）'}
+                      </pre>
                     )}
                   </Section>
                   <Section
                     title="変更の分類"
                     className="classify"
                     actions={
-                      <Btn variant="small" onClick={() => U(true)}>
+                      <Btn variant="small" onClick={() => setName(true)}>
                         {who} を変更
                       </Btn>
                     }
@@ -494,7 +493,12 @@ function App() {
                       <div className="stack compact">
                         <div className="row tight">
                           {labels.map((l) => (
-                            <Btn key={l} variant="small" aria-pressed={l === label} onClick={() => L(l)}>
+                            <Btn
+                              key={l}
+                              variant="small"
+                              aria-pressed={l === label}
+                              onClick={() => setLabel(l)}
+                            >
                               {l}
                             </Btn>
                           ))}
@@ -503,7 +507,7 @@ function App() {
                           aria-label="判断の根拠"
                           placeholder="分類の根拠、要件や確認したテストなど"
                           value={memo}
-                          onChange={(e) => N(e.target.value)}
+                          onChange={(e) => setMemo(e.target.value)}
                         />
                         <div className="between">
                           <small>
@@ -555,13 +559,17 @@ function App() {
                           </p>
                         </div>
                       )}
-                    {s.output && <pre className="fig">{s.output}</pre>}
+                    {s.output && (
+                      <pre className="fig" tabIndex={0}>
+                        {s.output}
+                      </pre>
+                    )}
                     {s.tests.map((t, k) => (
                       <button
                         className="run-test"
                         key={k}
                         aria-pressed={view === t}
-                        onClick={() => T(k)}
+                        onClick={() => setTest(k)}
                       >
                         <div className="grow">
                           <b>{t.name}</b>
@@ -592,8 +600,12 @@ function App() {
           </Heading>
           <Section className="stack">
             <div className="row">
-              <SearchBox value={q} set={Q} placeholder="識別子・課題名で検索" />
-              <select aria-label="変化で絞り込み" value={filter} onChange={(e) => H(e.target.value)}>
+              <SearchBox value={q} set={setQ} placeholder="識別子・課題名で検索" />
+              <select
+                aria-label="変化で絞り込み"
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+              >
                 {['すべて', '未分類', '後退', '改善', '改善と後退', '通過状況は同じ', '比較不可'].map(
                   (t) => (
                     <option key={t}>{t}</option>
@@ -607,7 +619,9 @@ function App() {
                   <div className="row nowrap" key={x.id}>
                     <button
                       className="grow stack compact"
-                      style={{ textAlign: 'left' }}
+                      style={{
+                        textAlign: 'left',
+                      }}
                       onClick={() =>
                         pick(
                           x,
@@ -649,8 +663,8 @@ function App() {
                               (a) => !x.steps.some((t) => t.id === a.step),
                             ),
                           })
-                          C('')
-                          I(1)
+                          setId('')
+                          setIdx(1)
                         }
                       }}
                     />
@@ -669,7 +683,7 @@ function App() {
             <FileBtn
               accept=".csv"
               disabled={!items.length}
-              onFile={async (f) => Raters(readRatings(await textOf(f, 16), d))}
+              onFile={async (f) => setRatings(readRatings(await textOf(f, 16), d))}
             >
               他の評価者のCSV
             </FileBtn>
@@ -742,7 +756,7 @@ function App() {
                     <Btn
                       onClick={() => {
                         pick(t.c, t.failed)
-                        T(t.c.steps[t.failed].tests.findIndex((x) => x.name === t.name))
+                        setTest(t.c.steps[t.failed].tests.findIndex((x) => x.name === t.name))
                       }}
                     >
                       変化を開く
@@ -753,7 +767,7 @@ function App() {
               {rescued.length > 120 && <small>先頭120件を表示</small>}
             </Section>
             <Section title="直前のフィードバック別の変化">
-              <div className="scroller">
+              <div className="scroller" tabIndex={0} role="region" aria-label="指摘者別の比較表">
                 <table>
                   <thead>
                     <tr>
@@ -784,7 +798,7 @@ function App() {
                   <input
                     type="checkbox"
                     checked={disagreement}
-                    onChange={(e) => dispute(e.target.checked)}
+                    onChange={(e) => setDisagreement(e.target.checked)}
                   />
                   意見が異なる箇所のみ（{disputed.length}件）
                 </label>
@@ -835,10 +849,10 @@ function App() {
                 variant="primary"
                 accept=".csv,.json,.tsv"
                 onFile={async (f) => {
-                  F(null)
+                  setFile(null)
                   const result = prepareCases(await textOf(f, 16))
-                  if (result.cases) F(result.cases)
-                  else columns(result)
+                  if (result.cases) setFile(result.cases)
+                  else setMapping(result)
                 }}
               >
                 ファイルを選ぶ
@@ -858,10 +872,13 @@ function App() {
                     variant="primary"
                     onClick={() => {
                       if (!confirmChange()) return
-                      set({ ...d, cases: [...file, ...d.cases] })
-                      C(file[0].id)
-                      I(1)
-                      F(null)
+                      set({
+                        ...d,
+                        cases: [...file, ...d.cases],
+                      })
+                      setId(file[0].id)
+                      setIdx(1)
+                      setFile(null)
                       go('replay')
                       notify('取り込みました')
                     }}
@@ -898,12 +915,12 @@ function App() {
         <Dialog
           title="提出データの列を対応付ける"
           wide
-          close={() => columns(null)}
+          close={() => setMapping(null)}
           save="プレビュー"
           submit={(fd) => {
             const result = mapCases(mapping.rows, Object.fromEntries(fd))
-            F(result)
-            columns(null)
+            setFile(result)
+            setMapping(null)
           }}
         >
           <p>
@@ -932,12 +949,15 @@ function App() {
       {ratings && (
         <Dialog
           title="分類結果を照合"
-          close={() => Raters(null)}
+          close={() => setRatings(null)}
           save="新しい分類を追加"
           disabled={!ratings.notes.length}
           submit={() => {
-            set({ ...d, annotations: [...d.annotations, ...ratings.notes] })
-            Raters(null)
+            set({
+              ...d,
+              annotations: [...d.annotations, ...ratings.notes],
+            })
+            setRatings(null)
             notify(ratings.notes.length + '件の分類を追加しました')
           }}
         >
@@ -957,11 +977,11 @@ function App() {
       {name && (
         <Dialog
           title="評価者を変更"
-          close={() => U(false)}
+          close={() => setName(false)}
           submit={(fd) => {
             if (confirmChange()) {
-              W(required(fd.get('who')))
-              U(false)
+              setWho(required(fd.get('who')))
+              setName(false)
             }
           }}
         >
@@ -979,9 +999,18 @@ function App() {
     </>
   )
 }
-
 createRoot(document.getElementById('root')).render(
   <Boundary>
-    <Workspace {...{ App, demo, empty, validate, nav, guide, privacy }} />
+    <Workspace
+      {...{
+        App,
+        demo,
+        empty,
+        validate,
+        nav,
+        guide,
+        privacy,
+      }}
+    />
   </Boundary>,
 )
