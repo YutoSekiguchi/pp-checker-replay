@@ -414,3 +414,73 @@ export function readRatings(text, data) {
   }
   return { notes, unmatched, conflicts, duplicates }
 }
+
+// Highlight the different span only for one-to-one line replacements.
+// Preserve the original strings. A deleted block is not necessarily related to the following block.
+export function emphasizeLines(rows) {
+  const output = rows.slice()
+  for (let j = 0; j + 1 < rows.length; j++) {
+    if (
+      rows[j].type !== 'del' ||
+      rows[j + 1].type !== 'add' ||
+      rows[j - 1]?.type === 'del' ||
+      rows[j + 2]?.type === 'add'
+    )
+      continue
+    if (rows[j].text.length > 4000 || rows[j + 1].text.length > 4000) continue
+    const a = Array.from(rows[j].text),
+      b = Array.from(rows[j + 1].text)
+    const len = Math.min(a.length, b.length)
+    let head = 0,
+      tail = 0
+    while (head < len && a[head] === b[head]) head++
+    while (head + tail < len && a[a.length - tail - 1] === b[b.length - tail - 1]) tail++
+    if (head + tail < 2) continue
+    for (const [offset, chars] of [a, b].entries()) {
+      const end = chars.length - tail
+      if (head === end) continue
+      output[j + offset] = {
+        ...rows[j + offset],
+        parts: [
+          chars.slice(0, head).join(''),
+          chars.slice(head, end).join(''),
+          chars.slice(end).join(''),
+        ],
+      }
+    }
+    j++
+  }
+  return output
+}
+
+// Keep the indicator, the case button and its arrow on the same submission.
+// Count cases once even when the same type of change occurs several times.
+export function caseCatalog(cases, items, annotated, query = '', filter = 'すべて') {
+  const needle = query.trim().normalize('NFKC').toLowerCase()
+  const found = new Map()
+  for (const x of cases) {
+    if ((x.learner + ' ' + x.task).normalize('NFKC').toLowerCase().includes(needle)) {
+      found.set(x, {
+        x,
+        changes: [],
+        done: 0,
+        first: new Map([['すべて', Math.min(1, x.steps.length - 1)]]),
+      })
+    }
+  }
+  for (const t of items) {
+    const row = found.get(t.c)
+    if (!row) continue
+    row.changes.push(t)
+    if (!row.first.has(t.trend)) row.first.set(t.trend, t.i)
+    if (annotated.has(t.s.id)) row.done++
+    else if (!row.first.has('未分類')) row.first.set('未分類', t.i)
+  }
+  const counts = new Map(),
+    rows = []
+  for (const row of found.values()) {
+    for (const type of row.first.keys()) counts.set(type, (counts.get(type) || 0) + 1)
+    if (row.first.has(filter)) rows.push({ ...row, target: row.first.get(filter) })
+  }
+  return { counts, rows }
+}

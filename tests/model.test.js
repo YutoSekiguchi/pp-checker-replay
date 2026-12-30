@@ -7,8 +7,10 @@ import {
   template,
   parseCases,
   transitions,
+  caseCatalog,
   trend,
   compareLines,
+  emphasizeLines,
 } from '../src/model.js'
 test('demo and empty', () => {
   assert.ok(validate(demo))
@@ -97,4 +99,43 @@ test('merge new raters without overwriting or guessing between duplicate example
   assert.equal(readRatings(csv, current).duplicates, 1)
   assert.equal(readRatings(csv.replace('ok', 'different'), current).conflicts, 1)
   assert.equal(readRatings(csv, { ...current, cases: [...cases, ...cases] }).unmatched, 1)
+})
+
+test('emphasize replacements without changing displayed source or splitting code points', () => {
+  const rows = compareLines('x\nprint("☀😀日");\ny', 'x\nprint("☀😁日");\ny')
+  const colored = emphasizeLines(rows)
+  assert.equal(colored[1].parts[1], '😀')
+  assert.equal(colored[2].parts[1], '😁')
+  assert.deepEqual(
+    colored.map((r) => r.parts?.join('') ?? r.text),
+    rows.map((r) => r.text),
+  )
+  assert.ok(!rows[1].parts)
+  const removed = emphasizeLines(compareLines('n = minutes / 2;', 'n = minutes;'))
+  assert.deepEqual(removed[0].parts, ['n = minutes', ' / 2', ';'])
+  assert.equal(removed[1].parts, undefined)
+})
+test('multi-line changes and long code keep exact lines', () => {
+  const block = compareLines('line one\nline two', 'line 1\nline 2')
+  const long = compareLines('a'.repeat(10000) + '1', 'a'.repeat(10000) + '2')
+  assert.deepEqual(emphasizeLines(block), block)
+  assert.deepEqual(emphasizeLines(long), long)
+})
+
+test('case filters count cases and open the matching revision', () => {
+  const items = transitions(demo.cases),
+    rated = new Set([items[0].s.id])
+  const { rows, counts } = caseCatalog(demo.cases, items, rated, '', '改善')
+  assert.equal(counts.get('改善'), 2)
+  assert.equal(rows[0].target, 2)
+  assert.equal(rows[0].done, 1)
+  assert.equal(rows[1].target, 1)
+  assert.equal(counts.get('未分類'), 3)
+  const only = caseCatalog(demo.cases, items, rated, ' ｐ-018 ', '未分類')
+  assert.equal(only.rows.length, 1)
+  assert.equal(only.rows[0].target, 2)
+  assert.equal(caseCatalog(demo.cases, items, rated, '不存在').rows.length, 0)
+  const once = { ...demo.cases[0], steps: demo.cases[0].steps.slice(0, 1) }
+  assert.equal(caseCatalog([once], [], rated).rows[0].target, 0)
+  assert.equal(caseCatalog([once], [], rated, '', '未分類').rows.length, 0)
 })

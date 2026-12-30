@@ -1,4 +1,5 @@
 import {
+  Shortcuts,
   useFinder,
   useEditing,
   Boundary,
@@ -10,7 +11,6 @@ import {
   Field,
   Section,
   Blank,
-  Switches,
   SearchBox,
   FileBtn,
   Meter,
@@ -22,8 +22,16 @@ import { useState, useEffect, useMemo } from 'react'
 import { createRoot } from 'react-dom/client'
 import { uid, localDay, download, csv, textOf, replaceBy, clamp } from './data'
 import './app.css'
+import { CodeView } from './CodeView'
 import {
   Rewind,
+  MessageSquareText,
+  TestTubeDiagonal,
+  RotateCcw,
+  CircleCheck,
+  CircleX,
+  ClipboardPenLine,
+  Eye,
   Library,
   ChartNoAxesCombined,
   Upload,
@@ -44,7 +52,7 @@ import {
   passed,
   trend,
   transitions,
-  compareLines,
+  caseCatalog,
   template,
   recoveries,
   changeTable,
@@ -90,7 +98,9 @@ function Dial({ test: t }) {
         role="img"
         aria-label={t.name + ' 期待 ' + t.expected + '度、実測 ' + t.actual + '度'}
       >
-        <circle r="73" fill="var(--paper)" stroke="var(--line)" strokeWidth="1.5" />
+        <circle r="73" fill="var(--paper)" stroke="var(--rim)" strokeWidth="3" />
+        <circle r="60" stroke="var(--tint)" strokeWidth="1" fill="none" />
+        <circle r="44" fill="var(--tint)" />
         {Array.from(
           {
             length: 60,
@@ -139,16 +149,16 @@ function Dial({ test: t }) {
           strokeDasharray="4 3"
           strokeWidth="3"
         />
-        <circle r="4" fill="var(--fg)" />
+        <circle r="5.5" fill="var(--fg)" stroke="var(--paper)" strokeWidth="1.5" />
       </svg>
-      <div
-        className="row"
-        style={{
-          justifyContent: 'center',
-        }}
-      >
-        <Tag>━ 提出 {t.actual}°</Tag>
-        <Tag tone="amber">┄ 期待 {t.expected}°</Tag>
+      <div className="legend">
+        <strong>{t.name}</strong>
+        <span className="submitted">
+          提出 <b>{t.actual}°</b>
+        </span>
+        <span className="expected">
+          期待 <b>{t.expected}°</b>
+        </span>
       </div>
     </div>
   )
@@ -167,6 +177,7 @@ function App() {
     [disagreement, setDisagreement] = useState(false),
     [q, setQ] = useState(''),
     [filter, setFilter] = useState('すべて'),
+    [limit, setLimit] = useState(30),
     [label, setLabel] = useState(''),
     [memo, setMemo] = useState(''),
     [name, setName] = useState(false),
@@ -177,7 +188,8 @@ function App() {
     before = c?.steps[i - 1],
     against = mode === 'first' ? c?.steps[0] : before,
     view = s?.tests[test] || s?.tests[0]
-  const dif = useMemo(() => (s ? compareLines(i ? against?.code : null, s.code) : []), [s, against, i])
+  const previousTest =
+    i && view ? before?.tests.find((t) => t.name === view.name && t.expected === view.expected) : null
   const items = useMemo(() => transitions(d.cases), [d.cases])
   const rescued = useMemo(() => recoveries(d.cases), [d.cases])
   const temporary = rescued.filter((r) => r.c.id === c?.id)
@@ -196,14 +208,19 @@ function App() {
     setMemo(mine?.memo || '')
   }, [s?.id, mine, who])
   useEffect(() => {
-    if (page === 'replay')
-      document.querySelector('.versions [aria-pressed=true]')?.scrollIntoView({
-        block: 'nearest',
-        inline: 'nearest',
-      })
+    if (page !== 'replay') return
+    const el = document.querySelector('.versions [aria-pressed=true]')
+    if (!el) return
+    const group = el.parentElement
+    const r = el.getBoundingClientRect(),
+      box = group.getBoundingClientRect()
+    if (r.left < box.left || r.right > box.right)
+      group.scrollLeft += r.left - box.left + (r.width - box.width) / 2
   }, [s?.id, page])
   const confirmChange = () => !dirty || confirm('未保存の分類を破棄して移動しますか？')
   function pick(row, num = 1, override = false) {
+    if (page === 'replay' && row.id === c?.id && clamp(num, 0, row.steps.length - 1) === i && !override)
+      return true
     if (override || confirmChange()) {
       const target = clamp(num, 0, row.steps.length - 1)
       const newTest =
@@ -216,6 +233,7 @@ function App() {
       setId(row.id)
       setIdx(target)
       if (page !== 'replay') go('replay')
+      return true
     }
   }
   useKeys((e) => {
@@ -270,6 +288,7 @@ function App() {
     <Section>
       <Blank
         icon={Library}
+        welcome
         title="提出履歴を取り込んでください"
         note="CSV見本を使って、まず1課題から試せます。"
       >
@@ -312,15 +331,12 @@ function App() {
     }
     csv('replay-' + localDay() + '.csv', rows)
   }
-  const filtered = d.cases.filter(
-    (c) =>
-      (c.learner + ' ' + c.task).toLowerCase().includes(q.toLowerCase()) &&
-      (filter === 'すべて' ||
-        c.steps.some(
-          (s, i) =>
-            i > 0 && (filter === '未分類' ? !annotated.has(s.id) : trend(c.steps[i - 1], s) === filter),
-        )),
-  )
+  const catalog = page === 'cases' ? caseCatalog(d.cases, items, annotated, q, filter) : null
+  useEffect(() => setLimit(30), [q, filter, who])
+  const clearCases = () => {
+    setFilter('すべて')
+    setQ('')
+  }
   const multi = items
     .map((t) => ({
       ...t,
@@ -340,16 +356,33 @@ function App() {
   )
   return (
     <>
+      <Shortcuts
+        title="提出事例"
+        icon={Library}
+        items={d.cases.slice(0, 4).map((t) => ({
+          label: t.learner + '　' + t.task,
+          selected: t === c && page === 'replay',
+          action: () => pick(t),
+        }))}
+        more={() => go('cases')}
+      />
       {['replay', 'cases'].includes(page) && importInput(true)}
       {page === 'replay' && (
         <>
           <Heading
             title="提出リプレイ"
-            note="コメントの前後で、コードとテスト結果に何が起きたかをたどります。"
+            note={
+              <span className="replay-tip">
+                提出を選んでコードとテスト結果の変化を確認します。
+                <span>
+                  <kbd>←</kbd> <kbd>→</kbd> 提出を移動
+                </span>
+              </span>
+            }
           >
             {s && (
               <>
-                <Btn icon={EyeOff} aria-pressed={blind} onClick={() => setBlind(!blind)}>
+                <Btn icon={blind ? Eye : EyeOff} aria-pressed={blind} onClick={() => setBlind(!blind)}>
                   {blind ? '指摘者を表示' : '指摘者を隠す'}
                 </Btn>
                 {importBtn}
@@ -359,146 +392,161 @@ function App() {
           {!s ? (
             nothing
           ) : (
-            <div className="stack compact">
-              <div className="between">
-                <select
-                  style={{
-                    maxWidth: '100%',
-                  }}
-                  aria-label="事例を選択"
-                  value={c.id}
-                  onChange={(e) => pick(d.cases.find((x) => x.id === e.target.value))}
-                >
-                  {d.cases.map((x) => (
-                    <option key={x.id} value={x.id}>
-                      {x.learner}　{x.task}
-                    </option>
-                  ))}
-                </select>
-                <div className="row tight">
-                  <Btn icon={StepBack} variant="small" disabled={!i} onClick={() => pick(c, i - 1)}>
-                    前へ
-                  </Btn>
-                  <small>
-                    {i + 1} / {c.steps.length}
-                  </small>
-                  <Btn variant="small" disabled={i + 1 >= c.steps.length} onClick={() => pick(c, i + 1)}>
-                    次へ
-                    <StepForward size={15} />
-                  </Btn>
-                </div>
-              </div>
-              <div className="versions" role="group" aria-label="提出履歴">
-                {c.steps.map((v, j) => (
-                  <button key={v.id} aria-pressed={j === i} onClick={() => pick(c, j)}>
-                    <div className="between">
-                      <b>
-                        {j === 0
-                          ? '初回'
-                          : j === c.steps.length - 1
-                            ? '最終'
-                            : (v.order || j + 1) + '回目'}
-                      </b>
-                      {annotated.has(v.id) && <Check size={14} className="green" />}
-                    </div>
-                    <div className="between">
-                      <Tag
-                        tone={
-                          !v.tests.length ? 'gray' : passed(v) === v.tests.length ? 'green' : 'amber'
-                        }
-                      >
-                        {v.tests.length ? passed(v) + ' / ' + v.tests.length + ' 通過' : '記録なし'}
-                      </Tag>
-                      <small>{v.at}</small>
-                    </div>
-                  </button>
-                ))}
-              </div>
-              {temporary.length > 0 && (
-                <div className="notice between">
-                  <div className="grow">
-                    <b>途中で不一致になり、その後戻ったテスト</b>
-                    <p>
-                      {temporary
-                        .slice(0, 4)
-                        .map((r) => r.name)
-                        .join('、')}
-                      　全{temporary.length}件
-                    </p>
-                  </div>
-                  <Btn
-                    variant="small"
-                    onClick={() => {
-                      const t = temporary[0]
-                      pick(c, t.failed)
-                      setTest(c.steps[t.failed].tests.findIndex((k) => k.name === t.name))
+            <div className="stack replay-board">
+              <section className="panel submissions" aria-label="比較する提出">
+                <div className="between case-nav">
+                  <select
+                    style={{
+                      maxWidth: '100%',
                     }}
+                    aria-label="事例を選択"
+                    value={c.id}
+                    onChange={(e) => pick(d.cases.find((x) => x.id === e.target.value))}
                   >
-                    最初の変化へ
-                  </Btn>
+                    {d.cases.map((x) => (
+                      <option key={x.id} value={x.id}>
+                        {x.learner}　{x.task}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="row tight step-actions">
+                    <Btn
+                      title="前へ"
+                      aria-label="前へ"
+                      icon={StepBack}
+                      variant="small"
+                      disabled={!i}
+                      onClick={() => pick(c, i - 1)}
+                    >
+                      <span>前へ</span>
+                    </Btn>
+                    <small>
+                      {i + 1} / {c.steps.length}
+                    </small>
+                    <Btn
+                      title="次へ"
+                      aria-label="次へ"
+                      variant="small"
+                      disabled={i + 1 >= c.steps.length}
+                      onClick={() => pick(c, i + 1)}
+                    >
+                      <span>次へ</span>
+                      <StepForward size={15} />
+                    </Btn>
+                  </div>
                 </div>
-              )}
+                <div className="versions" role="group" aria-label="提出履歴">
+                  {c.steps.map((v, j) => (
+                    <button
+                      key={v.id}
+                      className={
+                        'submission' +
+                        (!v.tests.length
+                          ? ' not-tested'
+                          : passed(v) === v.tests.length
+                            ? ' passed'
+                            : ' partial')
+                      }
+                      aria-pressed={j === i}
+                      onClick={() => pick(c, j)}
+                    >
+                      <span className="timeline-dot" aria-hidden />
+                      <div className="between">
+                        <b>
+                          {v.order && v.order !== j + 1
+                            ? v.order + '回目'
+                            : j === 0
+                              ? '初回'
+                              : j === c.steps.length - 1
+                                ? '最終'
+                                : (v.order || j + 1) + '回目'}
+                        </b>
+                        {annotated.has(v.id) && (
+                          <Check size={14} className="green" aria-label="分類済み" />
+                        )}
+                        <small>{v.at}</small>
+                      </div>
+                      <span className="step-score">
+                        {v.tests.length ? (
+                          <>
+                            <strong>
+                              {passed(v)} / {v.tests.length} 通過
+                            </strong>
+                            <span aria-hidden className="step-meter">
+                              {v.tests.length <= 24 ? (
+                                v.tests.map((t, k) => (
+                                  <i className={t.actual === t.expected ? 'ok' : 'fail'} key={k} />
+                                ))
+                              ) : (
+                                <>
+                                  <i className="ok" style={{ flex: passed(v) }} />
+                                  <i className="fail" style={{ flex: v.tests.length - passed(v) }} />
+                                </>
+                              )}
+                            </span>
+                          </>
+                        ) : (
+                          <small>テスト記録なし</small>
+                        )}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+                {temporary.length > 0 && (
+                  <div className="between restore-test">
+                    <p className="grow">
+                      <RotateCcw size={15} /> 不一致の後に回復したテスト <b>{temporary.length}件</b>{' '}
+                      <span>
+                        {temporary
+                          .slice(0, 4)
+                          .map((r) => r.name)
+                          .join('、')}
+                        {temporary.length > 4 ? ' ほか' : ''}
+                      </span>
+                    </p>
+                    <Btn
+                      variant="small"
+                      onClick={() => {
+                        const t = temporary[0]
+                        if (pick(c, t.failed))
+                          setTest(c.steps[t.failed].tests.findIndex((k) => k.name === t.name))
+                      }}
+                    >
+                      最初の変化へ
+                    </Btn>
+                  </div>
+                )}
+              </section>
               <div className="rep-grid">
                 <div className="stack">
                   <Section
-                    title={i ? '直前のフィードバック' : '初回の課題・補足'}
+                    className="comment-card"
+                    title={
+                      <span className="row tight">
+                        <MessageSquareText size={17} />
+                        {i ? '直前のフィードバック' : '初回の課題・補足'}
+                      </span>
+                    }
                     actions={!blind && s.source && <Tag>{s.source}</Tag>}
                   >
                     <p className="axis pre">{s.feedback || '記録なし'}</p>
                   </Section>
+                  <CodeView
+                    step={s}
+                    position={i}
+                    base={against}
+                    mode={mode}
+                    setMode={setMode}
+                    changesOnly={changesOnly}
+                    setChangesOnly={setChangesOnly}
+                  />
                   <Section
-                    title={i ? 'コードの変更' : '初回のコード'}
-                    actions={
-                      i > 0 ? (
-                        <Switches
-                          value={mode}
-                          set={setMode}
-                          items={[
-                            ['prev', '前回と比較'],
-                            ['first', '初回と比較'],
-                            ['plain', '全コード'],
-                          ]}
-                        />
-                      ) : null
+                    title={
+                      <span className="row tight">
+                        <ClipboardPenLine size={17} />
+                        変更の分類
+                      </span>
                     }
-                  >
-                    {i && mode !== 'plain' ? (
-                      <div className="stack compact">
-                        <div className="row">
-                          <Tag tone="green">追加 {dif.filter((x) => x.type === 'add').length}</Tag>
-                          <Tag tone="red">削除 {dif.filter((x) => x.type === 'del').length}</Tag>
-                          <small>左が変更前、右が変更後の行番号</small>
-                        </div>
-                        <label className="check">
-                          <input
-                            type="checkbox"
-                            checked={changesOnly}
-                            onChange={(e) => setChangesOnly(e.target.checked)}
-                          />
-                          変更行だけを表示
-                        </label>
-                        {changesOnly && dif.every((l) => l.type === 'same') && (
-                          <small>変更はありません</small>
-                        )}
-                        <div className="diff" tabIndex={0} role="region" aria-label="コードの差分">
-                          {(changesOnly ? dif.filter((l) => l.type !== 'same') : dif).map((l, j) => (
-                            <div key={j} className={l.type}>
-                              <span className="ln">{l.left}</span>
-                              <span className="ln">{l.right}</span>
-                              <span>{l.type === 'add' ? '+' : l.type === 'del' ? '−' : ''}</span>
-                              <code className="pre">{l.text}</code>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    ) : (
-                      <pre className="fig" tabIndex={0}>
-                        {s.code || '（空のコード）'}
-                      </pre>
-                    )}
-                  </Section>
-                  <Section
-                    title="変更の分類"
                     className="classify"
                     actions={
                       <Btn variant="small" onClick={() => setName(true)}>
@@ -553,29 +601,32 @@ function App() {
                 </div>
                 <Section
                   className="results"
-                  title="テスト結果"
+                  title={
+                    <span className="row tight">
+                      <TestTubeDiagonal size={17} />
+                      テスト結果
+                    </span>
+                  }
                   actions={i ? <Tag tone={tone(change)}>{change}</Tag> : null}
                 >
                   <div className="stack compact">
                     {c.id === 'clock' && view && <Dial test={view} />}
-                    {i > 0 &&
-                      view &&
-                      before?.tests.some(
-                        (t) => t.name === view.name && t.expected === view.expected,
-                      ) && (
-                        <div className="notice">
-                          <b>{view.name}</b>
-                          <p className="pre">
-                            前回{' '}
-                            {
-                              before.tests.find(
-                                (t) => t.name === view.name && t.expected === view.expected,
-                              ).actual
-                            }{' '}
-                            → 今回 {view.actual}
-                          </p>
+                    {previousTest && (
+                      <div className="compare-output" aria-live="polite">
+                        <b className="test-label">{view.name}</b>
+                        <div className="test-pair">
+                          <div>
+                            <small>前回</small>
+                            <p className="pre">{previousTest.actual}</p>
+                          </div>
+                          <ArrowRight size={17} />
+                          <div className={view.actual === view.expected ? 'green' : 'red'}>
+                            <small>今回</small>
+                            <p className="pre">{view.actual}</p>
+                          </div>
                         </div>
-                      )}
+                      </div>
+                    )}
                     {s.output && (
                       <pre className="fig" tabIndex={0}>
                         {s.output}
@@ -588,6 +639,11 @@ function App() {
                         aria-pressed={view === t}
                         onClick={() => setTest(k)}
                       >
+                        {t.actual === t.expected ? (
+                          <CircleCheck size={17} className="green" />
+                        ) : (
+                          <CircleX size={17} className="red" />
+                        )}
                         <div className="grow">
                           <b>{t.name}</b>
                           <div className="mono">
@@ -615,83 +671,150 @@ function App() {
           <Heading title="事例一覧" note={d.cases.length + ' 事例　・　' + items.length + ' 回の修正'}>
             {importBtn}
           </Heading>
-          <Section className="stack">
-            <div className="row">
-              <SearchBox value={q} set={setQ} placeholder="識別子・課題名で検索" />
-              <select
-                aria-label="変化で絞り込み"
-                value={filter}
-                onChange={(e) => setFilter(e.target.value)}
-              >
-                {['すべて', '未分類', '後退', '改善', '改善と後退', '通過状況は同じ', '比較不可'].map(
-                  (t) => (
-                    <option key={t}>{t}</option>
-                  ),
-                )}
-              </select>
+          <div className="stack">
+            <div className="case-summary" role="group" aria-label="該当する事例数">
+              {['すべて', '未分類', '後退', '改善'].map((type) => (
+                <button
+                  key={type}
+                  aria-pressed={filter === type}
+                  className={'case-stat ' + tone(type)}
+                  onClick={() => setFilter(filter === type ? 'すべて' : type)}
+                >
+                  <span>{type}</span>
+                  <span>
+                    <b>{catalog.counts.get(type) || 0}</b> 事例
+                  </span>
+                </button>
+              ))}
             </div>
-            {filtered.length ? (
-              <div className="list">
-                {filtered.map((x) => (
-                  <div className="row nowrap" key={x.id}>
-                    <button
-                      className="grow stack compact"
-                      style={{
-                        textAlign: 'left',
-                      }}
-                      onClick={() =>
-                        pick(
-                          x,
-                          Math.max(
-                            1,
-                            x.steps.findIndex(
-                              (s, i) =>
-                                i > 0 &&
-                                (filter === '未分類'
-                                  ? !annotated.has(s.id)
-                                  : trend(x.steps[i - 1], s) === filter),
-                            ),
-                          ),
-                        )
-                      }
-                    >
-                      <small>
-                        {x.learner} ・ {x.steps.length}回提出
-                      </small>
-                      <h3>{x.task}</h3>
-                      <span className="row tight">
-                        {x.steps.slice(1, 10).map((v, i) => (
-                          <Tag key={v.id} tone={tone(trend(x.steps[i], v))}>
-                            {trend(x.steps[i], v)}
-                          </Tag>
-                        ))}
-                      </span>
-                    </button>
-                    <Btn aria-label="事例を開く" icon={ChevronRight} onClick={() => pick(x)} />
-                    <Btn
-                      variant="icon ghost"
-                      aria-label="事例を削除"
-                      icon={Trash2}
-                      onClick={() => {
-                        if (confirm('この事例の提出と分類を削除しますか？')) {
-                          set({
-                            cases: d.cases.filter((r) => r.id !== x.id),
-                            annotations: d.annotations.filter(
-                              (a) => !x.steps.some((t) => t.id === a.step),
-                            ),
-                          })
-                          setId('')
-                          setIdx(1)
-                        }
-                      }}
-                    />
-                  </div>
-                ))}
+            <Section className="stack">
+              <div className="row">
+                <SearchBox value={q} set={setQ} placeholder="識別子・課題名で検索" />
+                <select
+                  aria-label="変化で絞り込み"
+                  value={filter}
+                  onChange={(e) => setFilter(e.target.value)}
+                >
+                  {['すべて', '未分類', '後退', '改善', '改善と後退', '通過状況は同じ', '比較不可'].map(
+                    (t) => (
+                      <option key={t}>{t}</option>
+                    ),
+                  )}
+                </select>
               </div>
-            ) : (
-              <Blank title="該当する事例がありません" />
-            )}
-          </Section>
+              <div className="between">
+                <div className="row tight">
+                  <b aria-live="polite">{catalog.rows.length} 事例</b>
+                  {(filter !== 'すべて' || q) && (
+                    <Btn variant="ghost small" onClick={clearCases}>
+                      条件をクリア
+                    </Btn>
+                  )}
+                </div>
+                <Btn variant="small" onClick={() => setName(true)}>
+                  {who} を変更
+                </Btn>
+              </div>
+              {catalog.rows.length ? (
+                <div className="case-list">
+                  {catalog.rows.slice(0, limit).map(({ x, changes, target, done }) => (
+                    <div className="case-entry" key={x.id}>
+                      <button className="case-title" onClick={() => pick(x, target)}>
+                        <small>
+                          {x.learner} ・ {x.steps.length}回提出
+                        </small>
+                        <b>{x.task}</b>
+                      </button>
+                      <div className="case-path">
+                        {changes.length === 0 && <small>初回の提出のみ</small>}
+                        {changes
+                          .slice(Math.max(0, target - 4), Math.max(0, target - 4) + 5)
+                          .map(({ s, i, trend: desc }) => (
+                            <button
+                              key={s.id}
+                              className={filter !== 'すべて' && target === i ? 'matched' : ''}
+                              aria-label={
+                                x.learner +
+                                ' ' +
+                                (s.order ?? i + 1) +
+                                '回目の提出 ' +
+                                desc +
+                                (annotated.has(s.id) ? ' 分類済み' : ' 未分類')
+                              }
+                              title={(s.order ?? i + 1) + '回目の提出を開く'}
+                              onClick={() => pick(x, i)}
+                            >
+                              <Tag tone={tone(desc)}>
+                                <span>{s.order ?? i + 1}回目</span> {desc}
+                                {annotated.has(s.id) && <Check size={13} />}
+                              </Tag>
+                            </button>
+                          ))}
+                        {changes.length > 5 && <small>ほか{changes.length - 5}回</small>}
+                      </div>
+                      <div className="case-complete">
+                        {changes.length > 0 && (
+                          <>
+                            <small>
+                              分類済み　{done}/{changes.length}
+                            </small>
+                            <Meter
+                              value={done}
+                              max={changes.length}
+                              label={x.learner + 'の分類済み件数'}
+                            />
+                          </>
+                        )}
+                      </div>
+                      <div className="row tight nowrap case-actions">
+                        <Btn
+                          aria-label="事例を開く"
+                          title={(x.steps[target].order ?? target + 1) + '回目の提出を開く'}
+                          icon={ChevronRight}
+                          onClick={() => pick(x, target)}
+                        />
+                        <Btn
+                          variant="icon ghost"
+                          aria-label="事例を削除"
+                          icon={Trash2}
+                          onClick={() => {
+                            if (confirm('この事例の提出と分類を削除しますか？')) {
+                              const ids = new Set(x.steps.map((t) => t.id))
+                              set({
+                                cases: d.cases.filter((r) => r.id !== x.id),
+                                annotations: d.annotations.filter((a) => !ids.has(a.step)),
+                              })
+                              if (x.id === c?.id) {
+                                setId('')
+                                setIdx(1)
+                              }
+                            }
+                          }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                  {catalog.rows.length > limit && (
+                    <Btn onClick={() => setLimit(limit + 30)}>
+                      さらに{Math.min(catalog.rows.length - limit, 30)}事例を表示
+                    </Btn>
+                  )}
+                </div>
+              ) : d.cases.length ? (
+                <Blank icon={Library} title="該当する事例がありません">
+                  <Btn onClick={clearCases}>すべての事例を表示</Btn>
+                </Blank>
+              ) : (
+                <Blank
+                  icon={Library}
+                  title="事例を取り込みましょう"
+                  note="CSV・JSONの見本も利用できます。"
+                >
+                  {importBtn}
+                </Blank>
+              )}
+            </Section>
+          </div>
         </>
       )}
       {page === 'report' && (
@@ -767,13 +890,15 @@ function App() {
                         {t.c.learner}　{t.c.task}
                       </b>
                       <p className="muted">
-                        {t.name}　{t.start + 1}回目 ○ → {t.failed + 1}回目 × → {t.recovered + 1}回目 ○
+                        {t.name}　{t.c.steps[t.start].order ?? t.start + 1}回目 ○ →{' '}
+                        {t.c.steps[t.failed].order ?? t.failed + 1}回目 × →{' '}
+                        {t.c.steps[t.recovered].order ?? t.recovered + 1}回目 ○
                       </p>
                     </div>
                     <Btn
                       onClick={() => {
-                        pick(t.c, t.failed)
-                        setTest(t.c.steps[t.failed].tests.findIndex((x) => x.name === t.name))
+                        if (pick(t.c, t.failed))
+                          setTest(t.c.steps[t.failed].tests.findIndex((x) => x.name === t.name))
                       }}
                     >
                       変化を開く
