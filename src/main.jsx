@@ -245,6 +245,22 @@ function App() {
     notify('分類を記録しました')
     if (jump && next) pick(next.c, next.i, true)
   }
+  const importInput = (dropOnly = false) => (
+    <FileBtn
+      variant="primary"
+      dropOnly={dropOnly}
+      accept=".csv,.json,.tsv"
+      onFile={async (f) => {
+        setFile(null)
+        const result = prepareCases(await textOf(f, 16))
+        if (result.cases) setFile(result.cases)
+        else setMapping(result)
+        if (dropOnly) go('import')
+      }}
+    >
+      {dropOnly ? '提出履歴' : 'ファイルを選ぶ'}
+    </FileBtn>
+  )
   const importBtn = (
     <Btn variant="primary" icon={Upload} onClick={() => go('import')}>
       取り込み
@@ -324,6 +340,7 @@ function App() {
   )
   return (
     <>
+      {['replay', 'cases'].includes(page) && importInput(true)}
       {page === 'replay' && (
         <>
           <Heading
@@ -845,18 +862,7 @@ function App() {
               >
                 CSV見本をダウンロード
               </Btn>
-              <FileBtn
-                variant="primary"
-                accept=".csv,.json,.tsv"
-                onFile={async (f) => {
-                  setFile(null)
-                  const result = prepareCases(await textOf(f, 16))
-                  if (result.cases) setFile(result.cases)
-                  else setMapping(result)
-                }}
-              >
-                ファイルを選ぶ
-              </FileBtn>
+              {importInput()}
               <small>列名が見本と違うCSV・TSVは、ファイルを選んだ後に列の対応を指定できます。</small>
               {file && (
                 <div className="notice stack compact">
